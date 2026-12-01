@@ -48,6 +48,34 @@ for (const separate of [false, true])
         const stream = canvas.captureStream(0);
         const track = stream.getVideoTracks()[0];
         window.testPulse = false;
+        window.exposureState = {
+          exposureMode: "continuous",
+          exposureTime: 400,
+          iso: 100,
+        };
+        window.exposureWrites = [];
+        const nativeCaps = track.getCapabilities.bind(track);
+        const nativeSettings = track.getSettings.bind(track);
+        track.getCapabilities = () => ({
+          ...nativeCaps(),
+          ...(window.exposureMock
+            ? {
+                exposureMode: ["continuous", "manual"],
+                exposureTime: { min: 10, max: 1000, step: 10 },
+                iso: { min: 100, max: 800, step: 100 },
+              }
+            : {}),
+        });
+        track.getSettings = () => ({
+          ...nativeSettings(),
+          ...(window.exposureMock ? window.exposureState : {}),
+        });
+        track.applyConstraints = async ({ advanced = [] }) => {
+          window.exposureWrites.push(...advanced);
+          if (!window.ignoreExposureSettings)
+            for (const patch of advanced)
+              Object.assign(window.exposureState, patch);
+        };
         const NativeWebSocket = window.WebSocket;
         window.WebSocket = class extends NativeWebSocket {
           constructor(...args) {
@@ -72,7 +100,13 @@ for (const separate of [false, true])
         setInterval(() => {
           ctx.fillStyle = "#202020";
           ctx.fillRect(0, 0, 960, 540);
-          if (source) ctx.drawImage(source, 0, 0, 960, 540);
+          if (source) {
+            ctx.save();
+            if (window.exposureMock && !window.ignoreExposureImage)
+              ctx.filter = `brightness(${window.exposureState.exposureTime / 400})`;
+            ctx.drawImage(source, 0, 0, 960, 540);
+            ctx.restore();
+          }
           if (window.testPulse) {
             ctx.fillStyle = "#ff1010";
             const point = window.pulsePosition || [42, 42];
@@ -88,6 +122,10 @@ for (const separate of [false, true])
       await phone.goto(`${origin}/phone#code=${code}`);
       await phone.locator("#connect").click();
       await expect(phone.locator("#phoneNotice")).toContainText("Connected");
+      await phone.evaluate(
+        (enabled) => (window.exposureMock = enabled),
+        separate,
+      );
       await phone.locator("#startCamera").click();
       await expect(phone.locator("#phoneNotice")).toContainText(
         "Camera running",
@@ -123,6 +161,25 @@ for (const separate of [false, true])
           `${background}: fire exactly 3`,
           { timeout: 30000 },
         );
+        if (!separate && background === "gray") {
+          for (let i = 0; i < 4; i++) {
+            await phone.evaluate(() => (window.testPulse = true));
+            await phone.waitForTimeout(400);
+            await phone.evaluate(() => (window.testPulse = false));
+            await phone.waitForTimeout(250);
+          }
+          await expect(phone.locator("#responseStatus")).toContainText(
+            "gray retained",
+          );
+          await expect(phone.locator("#responseConfirm")).toHaveText(
+            "Retry this background",
+          );
+          await expect(phone.locator("#arm")).toBeDisabled();
+          await phone.locator("#responseConfirm").click();
+          await expect(phone.locator("#responseStatus")).toContainText(
+            "gray: fire exactly 3",
+          );
+        }
         for (let i = 0; i < 3; i++) {
           await phone.evaluate(() => (window.testPulse = true));
           await phone.waitForTimeout(400);
@@ -139,6 +196,25 @@ for (const separate of [false, true])
         { timeout: 8000 },
       );
       await expect(phone.locator("#arm")).toBeEnabled();
+      if (separate) {
+        const state = await phone.evaluate(() => ({
+          settings: window.exposureState,
+          writes: window.exposureWrites,
+        }));
+        expect(state.settings.exposureMode).toBe("manual");
+        expect(state.settings.exposureTime).toBeLessThan(400);
+        expect(state.writes.length).toBeGreaterThan(0);
+        await expect(phone.locator("#responseReport")).toContainText(
+          "Manual exposure confirmed",
+        );
+        await expect(phone.locator("#responseReport")).toContainText(
+          "Verified video brightness floor",
+        );
+      } else {
+        await expect(phone.locator("#responseReport")).toContainText(
+          "Automatic exposure unavailable",
+        );
+      }
       await phone.locator("#arm").click();
       await expect(page.locator("#connection")).toHaveText("Camera calibrated");
       await phone.locator("#hidePattern").click();
@@ -147,6 +223,31 @@ for (const separate of [false, true])
       await phone.locator("#responseCancel").click();
       await expect(phone.locator("#responseStatus")).toContainText("Cancelled");
       await expect(phone.locator("#arm")).toBeDisabled();
+      if (separate) {
+        // A driver may claim success but deliver unchanged pixels. Do not qualify it.
+        await phone.evaluate(() => {
+          window.exposureState.exposureTime = 400;
+          window.ignoreExposureImage = true;
+        });
+        await phone.locator("#responseStart").click();
+        await expect(phone.locator("#responseStatus")).toContainText(
+          "chart did not respond",
+          { timeout: 25000 },
+        );
+        await expect(phone.locator("#arm")).toBeDisabled();
+        // Ignoring the constraint entirely must also fail read-back verification.
+        await phone.evaluate(() => {
+          window.exposureState.exposureTime = 400;
+          window.ignoreExposureSettings = true;
+          window.ignoreExposureImage = false;
+        });
+        await phone.locator("#responseStart").click();
+        await expect(phone.locator("#responseStatus")).toContainText(
+          "Browser did not confirm",
+          { timeout: 15000 },
+        );
+        await expect(phone.locator("#arm")).toBeDisabled();
+      }
       expect(errors).toEqual([]);
     } finally {
       await projector?.close();

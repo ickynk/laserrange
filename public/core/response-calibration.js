@@ -88,16 +88,130 @@ export function responseThreshold(measurements) {
   );
 }
 
-export function lowerExposure(cap, current) {
+// Sample inside known chart patches, away from interpolation/registration edges.
+// The projector stays static; exposure changes must happen in the camera track.
+export function meterChart(frames, width, height, color) {
+  const quantile = (a, q) => {
+    a.sort((x, y) => x - y);
+    return a[Math.min(a.length - 1, Math.floor(a.length * q))] || 0;
+  };
+  const whites = [],
+    blacks = [],
+    ceiling = [];
+  const selected = color === "green" ? 1 : 0;
+  for (const frame of frames.slice(-8)) {
+    for (let y = Math.floor(height * 0.8); y < height * 0.95; y += 2) {
+      for (let x = Math.floor(width * 0.95); x < width * 0.985; x++) {
+        const i = (y * width + x) * 4;
+        whites.push((frame[i] + frame[i + 1] + frame[i + 2]) / 3);
+      }
+      for (let x = Math.floor(width * 0.015); x < width * 0.045; x++) {
+        const i = (y * width + x) * 4;
+        blacks.push((frame[i] + frame[i + 1] + frame[i + 2]) / 3);
+      }
+    }
+    for (let i = 0; i < frame.length; i += 16)
+      ceiling.push(frame[i + selected]);
+  }
+  return {
+    white: quantile(whites, 0.5),
+    black: quantile(blacks, 0.5),
+    ceiling: quantile(ceiling, 0.999),
+  };
+}
+
+export function exposureAdjustment(supported, settings, meter) {
   if (
-    !cap ||
-    !Number.isFinite(current) ||
-    !Number.isFinite(cap.min) ||
-    !Number.isFinite(cap.max) ||
-    current <= cap.min
+    meter.white >= 150 &&
+    meter.white <= 200 &&
+    meter.white - meter.black >= 25
+  ) {
+    if (
+      settings.exposureMode !== "manual" &&
+      supported.exposureMode?.includes("manual") &&
+      supported.exposureTime &&
+      Number.isFinite(settings.exposureTime)
+    ) {
+      return {
+        status: "lock",
+        direction: 0,
+        patch: {
+          exposureMode: "manual",
+          exposureTime: settings.exposureTime,
+          ...(supported.iso && Number.isFinite(settings.iso)
+            ? { iso: settings.iso }
+            : {}),
+        },
+      };
+    }
+    return { status: "ready" };
+  }
+  if (meter.white - meter.black < 25 && meter.white > 100)
+    return { status: "contrast" };
+  const ev = Math.max(
+    -1,
+    Math.min(1, Math.log2(175 / Math.max(1, meter.white))),
+  );
+  const quantize = (value, cap) => {
+    const step = typeof cap.step === "number" ? cap.step : 0;
+    const bounded = Math.max(cap.min, Math.min(cap.max, value));
+    // Align to min, not zero; some drivers use nonzero step origins.
+    return step
+      ? Math.max(
+          cap.min,
+          Math.min(
+            cap.max,
+            cap.min + Math.round((bounded - cap.min) / step) * step,
+          ),
+        )
+      : bounded;
+  };
+  const time = supported.exposureTime;
+  if (
+    supported.exposureMode?.includes("manual") &&
+    time &&
+    Number.isFinite(settings.exposureTime) &&
+    settings.exposureTime > 0
+  ) {
+    const value = quantize(settings.exposureTime * 2 ** ev, time);
+    if (Math.abs(value - settings.exposureTime) > 1e-6)
+      return {
+        status: "adjust",
+        direction: Math.sign(ev),
+        patch: {
+          exposureMode: "manual",
+          exposureTime: value,
+          ...(supported.iso && Number.isFinite(settings.iso)
+            ? { iso: settings.iso }
+            : {}),
+        },
+      };
+  }
+  const comp = supported.exposureCompensation;
+  if (
+    comp &&
+    Number.isFinite(settings.exposureCompensation) &&
+    settings.exposureMode !== "manual"
+  ) {
+    const value = quantize(settings.exposureCompensation + ev, comp);
+    if (Math.abs(value - settings.exposureCompensation) > 1e-6)
+      return {
+        status: "adjust",
+        direction: Math.sign(ev),
+        patch: { exposureCompensation: value },
+      };
+  }
+  return { status: "unavailable" };
+}
+
+export function verifiedVideoFloor(ceiling, peaks, noise) {
+  if (
+    !Number.isFinite(ceiling) ||
+    peaks.length !== 9 ||
+    peaks.some((p) => !Number.isFinite(p))
   )
-    return null;
-  const step = typeof cap.step === "number" && cap.step > 0 ? cap.step : 0.5;
-  const decrement = Math.ceil(0.5 / step) * step;
-  return Math.max(cap.min, current - decrement);
+    return 0;
+  const weakest = Math.min(...peaks),
+    margin = Math.max(6, noise * 2 + 3);
+  return weakest > ceiling + margin ? Math.floor((ceiling + weakest) / 2) : 0;
 }

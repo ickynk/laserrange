@@ -53,14 +53,14 @@ test("Moving red/green emissions lasting beyond cooldown produce one initial imp
       assert.ok(Math.abs(zero.x - (0.5 - 79 / (w - 1))) < 1e-9);
     }
 });
-test("Rapid distinct pulses survive, one-frame flicker does not retrigger, reset releases tracks", () => {
+test("A single sampled off-frame rearms immediately, even at the same location; reset releases tracks", () => {
   const d = new LaserDetector(w, h);
   d.threshold = 37;
   const blank = frame();
   d.detect(blank, blank, 0);
   assert.equal(d.detect(frame(60), blank, 20).length, 1);
   d.detect(blank, blank, 36);
-  assert.equal(d.detect(frame(62), blank, 52).length, 0);
+  assert.equal(d.detect(frame(62), blank, 52).length, 1);
   d.detect(blank, blank, 68);
   d.detect(blank, blank, 84);
   d.detect(blank, blank, 104);
@@ -204,10 +204,11 @@ test("Fast screen-wide jumps, long streaks and disconnected tails remain one ons
             trail[(y * w + x) * 4 + (color === "red" ? 0 : 1)] = 160;
         hits.push(...d.detect(trail, ref, 40 + f * 20));
       }
-      // Brief dark flicker followed by a distant renewed tail is still one pulse.
+      // A sampled off-frame is the boundary; a later flash is a new emission.
+      assert.equal(hits.length, 1, `${color}/${source}`);
       d.detect(blank, ref, 340);
       hits.push(...d.detect(frame(130, 65, 150, color), ref, 360));
-      assert.equal(hits.length, 1, `${color}/${source}`);
+      assert.equal(hits.length, 2, `${color}/${source}`);
       assert.equal(hits[0].x, 21 / (w - 1));
       assert.equal(hits[0].y, 31 / (h - 1));
       for (const t of [380, 400, 420]) d.detect(blank, ref, t);
@@ -292,5 +293,66 @@ test("Persistent unrelated camera color cannot permanently latch detection", () 
   d.detect(blank, null, 0);
   assert.equal(d.detect(frame(20), null, 20).length, 1);
   for (let t = 40; t <= 1300; t += 20) d.detect(frame(100), null, t);
-  assert.equal(d.detect(frame(30), null, 1340).length, 1);
+  const both = frame(100);
+  const shot = frame(30);
+  for (let y = 40; y < 43; y++)
+    for (let x = 30; x < 33; x++) both[(y * w + x) * 4] = shot[(y * w + x) * 4];
+  assert.equal(d.detect(both, null, 1340).length, 1);
+});
+
+// The old 40 ms/two-dark-frame gate lost these perfectly sampled events.
+test("100 sampled rapid onsets at 30/60 fps have no cooldown in the complete video pipeline", () => {
+  for (const fps of [30, 60])
+    for (const color of ["red", "green"]) {
+      const d = new LaserDetector(w, h),
+        filter = new VideoPulseFilter(w, h),
+        blank = frame();
+      d.color = color;
+      d.threshold = 37;
+      const opts = {
+        color,
+        threshold: 37,
+        profile: "balanced",
+        image: () => "onset",
+      };
+      d.detect(blank, null, 0);
+      filter.process(blank, [], 0, opts);
+      let count = 0;
+      for (let i = 0; i < 100; i++) {
+        const t = ((1 + i * 3) * 1000) / fps;
+        const on = frame(60, 40, 220, color),
+          tail = frame(100, 40, 150, color);
+        const hits = filter.process(on, d.detect(on, null, t), t, opts);
+        assert.equal(hits.length, 1, `${fps}/${color}/${i}`); // same-frame output
+        assert.equal(hits[0].time, t);
+        count += hits.length;
+        const t2 = t + 1000 / fps;
+        assert.equal(
+          filter.process(tail, d.detect(tail, null, t2), t2, opts).length,
+          0,
+        );
+        const t3 = t + 2000 / fps;
+        assert.equal(
+          filter.process(blank, d.detect(blank, null, t3), t3, opts).length,
+          0,
+        );
+      }
+      assert.equal(count, 100);
+    }
+});
+
+test("An unrelated persistent patch never blocks a distant onset, without a timeout reset", () => {
+  const d = new LaserDetector(w, h),
+    blank = frame();
+  d.threshold = 37;
+  d.detect(blank, null, 0);
+  for (let i = 0; i < 200; i++) {
+    const bg = frame(100),
+      data = new Uint8ClampedArray(bg);
+    const t = 20 + i * 40;
+    d.detect(bg, null, t);
+    for (let y = 40; y < 43; y++)
+      for (let x = 20; x < 23; x++) data[(y * w + x) * 4] = 220;
+    assert.equal(d.detect(data, null, t + 20).length, 1, `cycle ${i}`);
+  }
 });

@@ -1,5 +1,7 @@
 import {
-  lowerExposure,
+  meterChart,
+  exposureAdjustment,
+  verifiedVideoFloor,
   measureResponse,
   responseThreshold,
 } from "./core/response-calibration.js";
@@ -73,6 +75,7 @@ let channel,
   autoRequested = false,
   patternTimer;
 let alignmentQuality = null;
+let videoBrightnessFloor = 0;
 let lastCameraFrame = 0,
   cameraStalled = false;
 let voiceRunId = null,
@@ -154,6 +157,7 @@ function invalidate(reason, { keepCorners = false } = {}) {
   channel?.send({ type: "sensitivity", active: false });
   adaptationFrames = [];
   baselineDone = false;
+  videoBrightnessFloor = 0;
   testing = false;
   testCount = 0;
   baselineFrames = [];
@@ -401,7 +405,10 @@ const cameraControls = installCameraControls({
       adaptingUntil
     ) ||
     document.hidden,
-  before: () => pauseDetection("Applying camera settings — hold fire."),
+  before: () => {
+    videoBrightnessFloor = 0; // A measured optical margin no longer applies after hardware changes.
+    pauseDetection("Applying camera settings — hold fire.");
+  },
   after: (success) => {
     if (success) refreshSensitivity();
     else {
@@ -660,6 +667,7 @@ $("threshold").oninput = () => {
   cancelResponse(
     "Manual sensitivity selected. Run the pulse check before arming.",
   );
+  videoBrightnessFloor = 0;
   manualThreshold = Number($("threshold").value);
   validatedThreshold = manualThreshold;
   detector.threshold = manualThreshold;
@@ -684,6 +692,11 @@ $("test").onclick = () => {
   ready(false);
   testCount = 0;
   testing = true;
+  // An in-flight scene refresh must not consume the first verification flashes.
+  adaptingUntil = 0;
+  adaptationFrames = [];
+  channel?.send({ type: "sensitivity", active: false });
+  detector.reset();
   // Seed onset detection with the latest aligned frame so an immediate first
   // test pulse is not consumed as the detector's initial background.
   detector.previous = new Uint8ClampedArray(out.data);
@@ -714,14 +727,7 @@ $("disarm").onclick = () => {
 
 // Guided response calibration never changes geometric alignment or shooter zero.
 let responseRun = null;
-const responseOrder = [
-  "chart-low",
-  "chart-mid",
-  "chart-high",
-  "dark",
-  "gray",
-  "bright",
-];
+const responseOrder = ["chart-high", "dark", "gray", "bright"];
 function responseMessage(message) {
   $("responseStatus").textContent = message;
 }
@@ -748,10 +754,11 @@ function responseStep(index) {
     until: performance.now() + 8000,
     frames: [],
     hits: 0,
+    peaks: [],
   });
   $("responseConfirm").hidden = true;
   responseMessage(
-    `Step ${index + 1}/6: ${responseRun.step}. Hold fire while the display and exposure settle.`,
+    `Step ${index + 1}/${responseOrder.length}: ${responseRun.step}. Hold fire while the display and exposure settle.`,
   );
   channel.send({
     type: "response-request",
@@ -773,7 +780,13 @@ $("responseStart").onclick = () => {
     );
   invalidate(null, { keepCorners: true });
   manualThreshold = null;
-  responseRun = { measurements: [], total: 0, exposureAttempts: 0 };
+  responseRun = {
+    measurements: [],
+    total: 0,
+    exposureAttempts: 0,
+    allPeaks: [],
+    exposureNote: "",
+  };
   $("responseReport").textContent = "";
   $("responseCancel").hidden = false;
   responseStep(0);
@@ -796,6 +809,7 @@ $("responseConfirm").onclick = () => {
     detector.reset();
     detector.threshold = r.threshold;
     r.hits = 0;
+    r.peaks = [];
     r.phase = "retry-settle";
     r.until = performance.now() + 1500;
     $("responseConfirm").hidden = true;
@@ -819,7 +833,7 @@ $("responseConfirm").onclick = () => {
 };
 function retryResponse(r, increase, reason) {
   const old = r.threshold;
-  const floor = responseThreshold(r.measurements.slice(0, 3));
+  const floor = responseThreshold(r.measurements.slice(0, 1));
   r.threshold = increase
     ? Math.min(180, old + Math.max(3, Math.ceil(old * 0.15)))
     : Math.max(floor, old - Math.max(2, Math.ceil(old * 0.1)));
@@ -831,33 +845,62 @@ function retryResponse(r, increase, reason) {
     `${reason} ${r.step} retained. Threshold ${old} → ${r.threshold}. Select Retry this background when ready. If counts stay wrong, check exposure and laser visibility.`,
   );
 }
-function reduceResponseExposure(r, time) {
-  if (!$("responseExposure").checked || r.exposureAttempts >= 3) return false;
+function tuneResponseExposure(r, meter, time) {
   const track = stream?.getVideoTracks()[0];
   const { supported, settings } = cameraCapabilities(track);
-  const cap = supported.exposureCompensation,
-    current = settings.exposureCompensation;
-  const next = lowerExposure(cap, current);
-  if (next === null) return false;
+  const decision = exposureAdjustment(supported, settings, meter);
+  if (
+    r.exposureBefore?.direction &&
+    (meter.white - r.exposureBefore.white) * r.exposureBefore.direction < 3 &&
+    !(
+      r.exposureBefore.white >= 250 &&
+      meter.white >= 250 &&
+      r.exposureAttempts < 3
+    )
+  ) {
+    throw Error(
+      "Camera setting read back, but the chart did not respond. Automatic exposure stopped; adjust camera/projector lighting and retry with automatic exposure unchecked.",
+    );
+  }
+  r.exposureBefore = null;
+  if (!$("responseExposure").checked) {
+    r.exposureNote = "Exposure left unchanged by request.";
+    return false;
+  }
+  if (decision.status === "contrast")
+    throw Error(
+      "Chart contrast is too low. Check alignment, ambient light and projector contrast.",
+    );
+  if (
+    !["adjust", "lock"].includes(decision.status) ||
+    r.exposureAttempts >= 6
+  ) {
+    r.exposureNote =
+      decision.status === "ready"
+        ? `Measured chart white ${meter.white.toFixed(0)}/255; exposure in range. ${settings.exposureMode === "manual" ? "Manual exposure confirmed." : "Exposure lock unavailable; the camera may still adapt to scenes."}`
+        : "Automatic exposure unavailable or at its limit; using measured noise and pulse verification. Camera exposure may still change with the scene.";
+    return false;
+  }
   r.phase = "exposure";
   r.until = time + 10000;
   r.exposureAttempts++;
+  r.exposureBefore = { white: meter.white, direction: decision.direction };
   responseMessage(
-    "Clipping detected. Reducing supported camera exposure; all measurements and pulse checks will restart.",
+    `Measuring exposure: chart white ${meter.white.toFixed(0)}/255. Adjusting camera (${r.exposureAttempts}/6); hold fire.`,
   );
-  applyCameraSettings(track, { exposureCompensation: next })
+  applyCameraSettings(track, decision.patch)
     .then(() => {
       cameraControls.refresh();
       if (responseRun !== r) return;
       if (stream?.getVideoTracks()[0] !== track) throw Error("Camera changed");
-      r.measurements = [];
-      r.total = 0;
-      responseStep(0);
+      // Keep the same projector chart. Wait for actual new camera frames before metering again.
+      r.phase = "settle";
+      r.until = performance.now() + 1800;
     })
     .catch((e) => {
       if (responseRun === r)
         cancelResponse(
-          `Exposure could not be verified: ${e.message}. Detection remains disarmed; check camera settings and retry.`,
+          `Exposure could not be verified: ${e.message}. Alignment retained; disable automatic exposure to use measured-noise calibration, or adjust camera settings and retry.`,
         );
     });
   return true;
@@ -894,20 +937,27 @@ function processResponse(frame, time) {
     if (time < r.until) return;
     try {
       const measurement = measureResponse(r.frames, $("laserColor").value);
+      if (r.index === 0) {
+        const meter = meterChart(r.frames, W, H, $("laserColor").value);
+        if (tuneResponseExposure(r, meter, time)) return;
+        r.ceiling = meter.ceiling;
+      }
       r.measurements.push(measurement);
-      $("responseReport").textContent = r.measurements
-        .map(
-          (m, i) =>
-            `${responseOrder[i]}: noise ${m.noise.toFixed(1)}, brightness ${m.brightness.toFixed(0)}/255, clipped ${(100 * m.clipped).toFixed(1)}%`,
-        )
-        .join(" · ");
+      $("responseReport").textContent =
+        r.exposureNote +
+        " " +
+        r.measurements
+          .map(
+            (m, i) =>
+              `${responseOrder[i]}: noise ${m.noise.toFixed(1)}, brightness ${m.brightness.toFixed(0)}/255, clipped ${(100 * m.clipped).toFixed(1)}%`,
+          )
+          .join(" · ");
       r.frames = [];
-      if (r.index < 3) {
-        if (r.index === 2) r.threshold = responseThreshold(r.measurements);
+      if (r.index === 0) {
+        r.threshold = responseThreshold(r.measurements);
         responseStep(r.index + 1);
         return;
       }
-      if (measurement.clipped > 0.15 && reduceResponseExposure(r, time)) return;
       if (measurement.clipped > 0.15)
         throw Error(
           "Too much clipped light on this background. Lower camera exposure or projector brightness and retry.",
@@ -923,7 +973,7 @@ function processResponse(frame, time) {
       r.phase = "pulses";
       r.until = time + 90000;
       responseMessage(
-        `${r.step}: fire exactly 3 separate pulses near the crosshair, spaced at least one second apart, then confirm. Detected 0/3. Threshold ${detector.threshold}.`,
+        `${r.step}: fire exactly 3 separate pulses near the crosshair, then confirm. Detected 0/3. Threshold ${detector.threshold}.`,
       );
       $("responseConfirm").hidden = false;
       $("responseConfirm").textContent = "I fired exactly 3 pulses";
@@ -937,6 +987,11 @@ function processResponse(frame, time) {
   const hits = detector.detect(frame, null, time, { temporalOnly: true });
   if (r.phase === "pulses") {
     r.hits += hits.length;
+    r.peaks.push(...hits.map((hit) => hit.peakBrightness));
+    if (r.hits > 3) {
+      retryResponse(r, true, `Expected 3 pulses, detected ${r.hits}.`);
+      return;
+    }
     if (hits.length)
       responseMessage(
         `${r.step}: detected ${r.hits}/3 pulses. Confirm only after firing exactly three. Threshold ${detector.threshold}.`,
@@ -948,11 +1003,20 @@ function processResponse(frame, time) {
     }
     if (time >= r.until) {
       r.total += r.hits;
-      if (r.index < 5) {
+      r.allPeaks.push(...r.peaks);
+      if (r.index < responseOrder.length - 1) {
         responseStep(r.index + 1);
         return;
       }
       const threshold = detector.threshold;
+      videoBrightnessFloor = verifiedVideoFloor(
+        r.ceiling,
+        r.allPeaks,
+        Math.max(...r.measurements.map((m) => m.noise)),
+      );
+      $("responseReport").textContent += videoBrightnessFloor
+        ? ` · Verified video brightness floor ${videoBrightnessFloor}/255.`
+        : " · No verified laser/background brightness gap: video uses onset guards; colored flashes still need review.";
       cancelResponse();
       detector.reset();
       detector.threshold = threshold;
@@ -1076,7 +1140,7 @@ function processFrame() {
           hits = videoFilter.process(out.data, hits, clock, {
             color: detector.color,
             threshold: detector.threshold,
-            maxDuration: Number($("videoPulseDuration").value),
+            brightnessFloor: videoBrightnessFloor,
             profile: $("videoFilterProfile").value,
             image: () => $("rectified").toDataURL("image/jpeg", 0.75),
           });

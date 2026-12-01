@@ -133,12 +133,13 @@
           ><button id="responseCancel" hidden>Cancel guided calibration</button
           ><button id="responseConfirm" hidden>I fired exactly 3 pulses</button>
           <p id="responseStatus" role="status">
-            Recommended: measure screen response, then train on dark, gray and
-            bright backgrounds.
+            Recommended: meter a fixed RGB/grayscale chart, adjust supported
+            camera exposure, then verify pulses on dark, gray and bright
+            backgrounds.
           </p>
           <label
             ><input type="checkbox" id="responseExposure" checked />Allow guided
-            calibration to reduce exposure compensation if the image clips
+            calibration to adjust camera exposure while metering the chart
             (supported cameras only)</label
           >
           <p id="responseReport" class="hint"></p>
@@ -155,21 +156,13 @@
           <label
             >Video filter<select id="videoFilterProfile">
               <option value="balanced" selected>Balanced · recommended</option>
-              <option value="strict">Strict · fewer false positives</option>
+              <option value="strict">Strict · tighter onset checks</option>
               <option value="sensitive">Sensitive · recover more pulses</option>
             </select></label
           >
-          <label
-            >Maximum video pulse · ms<input
-              id="videoPulseDuration"
-              type="number"
-              min="80"
-              max="1000"
-              step="10"
-              value="600"
-          /></label>
           <p id="videoFilterStatus" class="hint">
-            Video filtering confirms short pulses before registering a shot.
+            Video filtering evaluates each onset immediately; there is no shot
+            cooldown.
           </p>
           <p class="hint">
             Lower thresholds detect fainter lasers. Your selected threshold
@@ -177,10 +170,9 @@
             automatically refresh sensitivity without resetting corners or
             repeating the pulse check. Hold fire while adjusting. Do not fire
             during baseline capture. Higher thresholds reject more noise but may
-            miss faint pulses. Video pulses must end within the maximum duration
-            above; increase it only if your device emits a longer pulse. Short
-            colored flashes in YouTube can still resemble a laser. Uploaded
-            files allow additional source-video subtraction.
+            miss faint pulses. A sampled off-frame separates consecutive
+            emissions. Short colored flashes in YouTube can still resemble a
+            laser. Uploaded files allow additional source-video subtraction.
           </p>
         </section>
         <section>

@@ -1,4 +1,4 @@
-import { pulseActivity } from "./pulse-track.js";
+import { advancePulse } from "./pulse-track.js";
 // Pure image-processing core. RGB values are 0–255; coordinates are normalized.
 export function chroma(data, i, color) {
   return color === "green"
@@ -15,7 +15,7 @@ export class LaserDetector {
     this.reset();
   }
   reset() {
-    this.pulse = null;
+    this.tracks = [];
     this.previous = null;
     this.lastShot = -Infinity;
     this.lastFrame = null;
@@ -41,7 +41,7 @@ export class LaserDetector {
       15,
       Math.min(160, (values[Math.floor(values.length * 0.999)] || 0) + 12),
     );
-    this.pulse = null;
+    this.tracks = [];
     this.previous = null;
     this.lastFrame = null;
     return this.threshold;
@@ -50,7 +50,7 @@ export class LaserDetector {
   // the user's pulse check. Motion must not make a validated laser invisible.
   adapt(frames, validatedThreshold) {
     if (frames.length < 10) throw Error("Not enough adaptation frames.");
-    this.pulse = null;
+    this.tracks = [];
     // Scene motion is not sensor noise. Keep the user's qualified threshold.
     this.lastFrame = null;
     this.threshold = validatedThreshold;
@@ -105,57 +105,34 @@ export class LaserDetector {
       !this.previous ||
       (this.lastFrame !== null && time - this.lastFrame > 750)
     ) {
-      this.pulse = null;
+      this.tracks = [];
       this.lastFrame = time;
       this.previous = new Uint8ClampedArray(frame);
       return [];
     }
     this.lastFrame = time;
-    // One emission owns the detector until a measured dark interval. The
-    // foreground can travel anywhere, not just within the old tracking radius.
-    // Keep the onset frame fixed; never let the moving tail become a new shot.
-    if (this.pulse) {
-      const pulse = this.pulse;
-      // Unreferenced video colors can otherwise hold the screen-wide latch
-      // forever. Rebase after the supported pulse window, consuming this frame
-      // so recovery itself cannot emit a shot.
-      if (time - pulse.started > 1200) {
-        this.pulse = null;
-        this.previous.set(frame);
-        return [];
-      }
-      if (
-        pulse.darkSince !== null &&
-        pulse.darkFrames >= 2 &&
-        time - pulse.darkSince >= 40
-      ) {
-        this.pulse = null;
-      } else {
-        const active = pulseActivity(
-          frame,
-          pulse.before,
-          w,
-          h,
-          this.color,
-          this.threshold,
-          {
-            reference: temporalOnly ? null : reference,
-            gain: this.gain,
-            offset: this.offset,
-          },
-        );
-        if (active) {
-          pulse.darkSince = null;
-          pulse.darkFrames = 0;
-        } else {
-          pulse.darkSince ??= time;
-          pulse.darkFrames++;
-        }
-        this.previous.set(frame);
-        this.suppressed++;
-        return [];
-      }
-    }
+    // Track only the foreground belonging to each emission. A measured off
+    // frame releases it immediately: no time-based cooldown or dark-frame quota.
+    const continuations = [];
+    this.tracks = this.tracks.filter((track) => {
+      const footprint = advancePulse(
+        frame,
+        this.previous,
+        track,
+        w,
+        h,
+        this.color,
+        this.threshold,
+        {
+          reference: temporalOnly ? null : reference,
+          gain: this.gain,
+          offset: this.offset,
+        },
+      );
+      if (!footprint) return false;
+      continuations.push(...footprint);
+      return true;
+    });
     const before = this.previous;
     const mask = new Uint8Array(w * h),
       selected = this.color === "red" ? 0 : 1;
@@ -191,6 +168,7 @@ export class LaserDetector {
         let count = 0,
           sx = 0,
           sy = 0,
+          peakBrightness = 0,
           minX = w,
           maxX = 0,
           minY = h,
@@ -200,6 +178,7 @@ export class LaserDetector {
             x = q % w,
             y = Math.floor(q / w);
           count++;
+          peakBrightness = Math.max(peakBrightness, frame[q * 4 + selected]);
           sx += x;
           sy += y;
           minX = Math.min(minX, x);
@@ -230,6 +209,7 @@ export class LaserDetector {
             x: sx / count / (w - 1),
             y: sy / count / (h - 1),
             pixels: count,
+            peakBrightness,
           });
       }
     // Camera sampling can split one tiny spot into several disconnected islands.
@@ -247,18 +227,26 @@ export class LaserDetector {
       else grouped.push({ ...p });
     }
     this.suppressed += components.length - grouped.length;
-    const fresh = grouped.filter(
-      (p) => p.pixels <= Math.max(50, w * h * 0.0015),
-    );
-    // Share the pre-onset image for all continuation evidence. Coordinates in
-    // fresh remain immutable even if the light later jumps across the screen.
-    if (fresh.length)
-      this.pulse = {
+    const fresh = grouped.filter((p) => {
+      const x = p.x * (w - 1),
+        y = p.y * (h - 1);
+      const continuing = continuations.some(
+        (b) =>
+          x >= b.minX - 2 &&
+          x <= b.maxX + 2 &&
+          y >= b.minY - 2 &&
+          y <= b.maxY + 2,
+      );
+      if (continuing) this.suppressed++;
+      return !continuing && p.pixels <= Math.max(50, w * h * 0.0015);
+    });
+    for (const p of fresh.slice(0, 8))
+      this.tracks.push({
         before: new Uint8ClampedArray(before),
-        started: time,
-        darkSince: null,
-        darkFrames: 0,
-      };
+        x: p.x * (w - 1),
+        y: p.y * (h - 1),
+      });
+    this.tracks = this.tracks.slice(-8);
     this.previous.set(frame);
     // Ambiguous simultaneous blobs stay review-only; never arbitrarily choose a shooter.
     if (fresh.length) {

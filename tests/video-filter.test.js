@@ -15,42 +15,59 @@ function frame(color = "red", x = null, value = 100, background = 20) {
   return f;
 }
 const hit = { x: 61 / (w - 1), y: 41 / (h - 1), confidence: "review" };
-test("Video filter confirms short red/green pulses with original time and frame", () => {
-  for (const color of ["red", "green"]) {
+test("All video profiles publish the onset immediately with its original frame and time", () => {
+  for (const color of ["red", "green"])
+    for (const profile of ["balanced", "strict", "sensitive"]) {
+      const filter = new VideoPulseFilter(w, h),
+        options = { color, threshold: 15, profile, image: () => "onset-frame" };
+      filter.process(frame(), [], 0, options);
+      const result = filter.process(frame(color, 60), [hit], 100, options);
+      assert.equal(result.length, 1);
+      assert.equal(result[0].time, 100);
+      assert.equal(result[0].image, "onset-frame");
+      assert.equal(result[0].confidence, "review");
+      assert.deepEqual(filter.process(frame(color, 60), [], 160, options), []);
+      assert.deepEqual(filter.process(frame(), [], 220, options), []);
+    }
+});
+test("Video rejects onset at scene cuts, frame gaps and nearby translated colors", () => {
+  for (const mode of ["cut", "gap", "moving"]) {
     const filter = new VideoPulseFilter(w, h),
-      options = { color, threshold: 15, image: () => "onset-frame" };
-    filter.process(frame(), [], 0, options);
-    assert.deepEqual(filter.process(frame(color, 60), [hit], 100, options), []);
-    assert.deepEqual(filter.process(frame(color, 60), [], 160, options), []);
-    const result = filter.process(frame(), [], 220, options);
-    assert.equal(result.length, 1);
-    assert.equal(result[0].time, 100);
-    assert.equal(result[0].image, "onset-frame");
-    assert.equal(result[0].confidence, "review");
-    assert.deepEqual(filter.process(frame(), [], 250, options), []);
+      opts = { color: "red", threshold: 15 };
+    filter.process(frame("red", mode === "moving" ? 56 : null), [], 0, opts);
+    const data = frame("red", 60, 100, mode === "cut" ? 120 : 20);
+    assert.equal(
+      filter.process(data, [hit], mode === "gap" ? 1000 : 20, opts).length,
+      0,
+      mode,
+    );
+    assert.equal(filter.rejected, 1);
   }
 });
-test("Video filter rejects persistent/moving red highlights, scene cuts, and frame gaps", () => {
-  for (const mode of ["persistent", "moving", "cut", "gap"]) {
+test("Measured brightness headroom rejects projected highlights without waiting for pulse end", () => {
+  for (const value of [100, 230]) {
     const filter = new VideoPulseFilter(w, h),
-      options = { color: "red", threshold: 15 };
-    filter.process(frame(), [], 0, options);
-    filter.process(frame("red", 60), [hit], 100, options);
-    let output = [];
-    if (mode === "persistent") {
-      for (const t of [200, 300, 400, 500])
-        output.push(...filter.process(frame("red", 60), [], t, options));
-    } else if (mode === "moving")
-      output.push(...filter.process(frame("red", 64), [], 150, options));
-    else if (mode === "cut")
-      output.push(
-        ...filter.process(frame("red", null, 100, 120), [], 150, options),
-      );
-    else output.push(...filter.process(frame(), [], 400, options));
-    output.push(...filter.process(frame(), [], 550, options));
-    assert.equal(output.length, 0, mode);
-    assert.ok(filter.rejected > 0, mode);
+      opts = { color: "red", threshold: 15, brightnessFloor: 200 };
+    filter.process(frame(), [], 0, opts);
+    assert.equal(
+      filter.process(frame("red", 60, value), [hit], 20, opts).length,
+      value === 230 ? 1 : 0,
+    );
+    if (value === 100)
+      assert.equal(filter.reasons["below calibrated brightness"], 1);
   }
+});
+test("An indistinguishable unreferenced flash remains a review event, not claimed as classified", () => {
+  const filter = new VideoPulseFilter(w, h),
+    opts = { color: "red", threshold: 15 };
+  filter.process(frame(), [], 0, opts);
+  assert.equal(
+    filter.process(frame("red", 60), [hit], 20, opts)[0].confidence,
+    "review",
+  );
+  // Future persistence cannot be known at onset. No retroactive claim of rejection.
+  for (const t of [40, 80, 160, 320, 640])
+    assert.equal(filter.process(frame("red", 60), [], t, opts).length, 0);
 });
 test("Manual low threshold survives moving-background adaptation and detects a dim pulse", () => {
   for (const color of ["red", "green"]) {
@@ -88,43 +105,4 @@ test("Chroma fit explains tinted, amplified source reds without erasing an added
     for (let x = 60; x < 63; x++) pulse[(y * w + x) * 4] += 55;
   detector.photometric(pulse, ref);
   assert.equal(detector.detect(pulse, ref, 300).length, 1);
-});
-
-test("Maximum video pulse setting can accommodate a longer device flash", () => {
-  for (const maxDuration of [350, 700]) {
-    const filter = new VideoPulseFilter(w, h);
-    const options = { color: "red", threshold: 15, maxDuration };
-    filter.process(frame(), [], 0, options);
-    filter.process(frame("red", 60), [hit], 100, options);
-    for (const time of [200, 300, 400, 500])
-      assert.equal(
-        filter.process(frame("red", 60), [], time, options).length,
-        0,
-      );
-    assert.equal(
-      filter.process(frame(), [], 600, options).length,
-      maxDuration === 700 ? 1 : 0,
-    );
-  }
-});
-
-test("Balanced confirmation tolerates surrounding video changes but rejects translated compact highlights", () => {
-  for (const broad of [true, false]) {
-    const filter = new VideoPulseFilter(w, h),
-      options = {
-        color: "red",
-        threshold: 15,
-        profile: "balanced",
-        maxDuration: 600,
-      };
-    filter.process(frame(), [], 0, options);
-    filter.process(frame("red", 60), [{ ...hit, pixels: 9 }], 100, options);
-    const next = frame("red", 64);
-    if (broad)
-      for (let y = 35; y < 49; y++)
-        for (let x = 63; x < 69; x++) next[(y * w + x) * 4] = 100;
-    const results = filter.process(next, [], 200, options);
-    assert.equal(results.length, broad ? 1 : 0);
-    if (!broad) assert.ok(filter.reasons.movement);
-  }
 });

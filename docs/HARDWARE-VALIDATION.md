@@ -75,7 +75,7 @@ Latest report: video red hues generate false positives and actual laser detectio
 
 ## Retest after video profiles and session controls
 
-Latest user feedback: the previous conservative YouTube filter nearly eliminated false positives but registered about one in ten real shots. Begin the retest with Balanced and 600 ms, keeping the successful screen alignment/zero. On the same clip, fire ten spaced shots and record raw candidate/accepted count deltas and rejection reasons. Repeat without firing to measure false events. If raw candidates are absent, investigate exposure/threshold; if filtered, use the reported reason before trying Sensitive or a longer pulse. Compare Strict on the same footage. Retest on each phone/device combination and retain representative recordings; no hardware recall improvement has yet been measured for this version.
+Latest user feedback: the previous conservative YouTube filter nearly eliminated false positives but registered about one in ten real shots. For the current revision, begin with Balanced (no pulse-duration limit), keeping the successful screen alignment/zero. On the same clip, fire ten spaced shots and record raw candidate/accepted count deltas and rejection reasons. Repeat without firing to measure false events. If raw candidates are absent, investigate exposure/threshold; if filtered, use the reported reason before trying Sensitive. Compare Strict on the same footage. Retest on each phone/device combination and retain representative recordings; no hardware recall improvement has yet been measured for this version.
 
 Check that countdown/beep timing is usable with the actual projector and operator audio output, and that shots immediately before/after go are handled as expected. Review zone scoring and target visibility with representative repeated/moving scenarios.
 
@@ -127,7 +127,7 @@ Retest on the same setup/settings:
 1. Recollect the five-shot zero after updating, so old duplicate/trailing samples cannot affect it. Do not move the mount.
 2. Stationary 3D: 20 counted emissions first. Check for one dot and one sound per emission. If clean, repeat the 100-emission stationary and moving tests. Report visible misses and duplicates separately.
 3. Repeat the nine-point placement test after the fresh zero. Further lens/alignment correction is deferred until pulse identity is reliable.
-4. Repeat both no-fire and 100-emission tests on the same first 100 seconds of the video. Keep sensitivity 37, Balanced, and 600 ms. Record candidate/accepted/rejection counters and visible misses/extras; no performance improvement is claimed until this retest.
+4. Repeat both no-fire and 100-emission tests on the same first 100 seconds of the video. Keep sensitivity 37 and Balanced for the historical comparison; the current revision removes the duration setting. Record candidate/accepted/rejection counters and visible misses/extras; no performance improvement is claimed until this retest.
 5. Optionally enable Faster voice response on the phone. Compare responsiveness and unintended actions with final-only mode, including normal playback audio. Preliminary recognition can change after an action, and the browser may not provide early results.
 
 Live detection remains experimental. The original longer-duration and additional-device acceptance gates still apply; a short clean no-fire run does not certify a zero false-event rate.
@@ -161,63 +161,25 @@ End the course and any hardware test before using recovery controls. On the oper
 
 Camera-reported FPS is distinct from measured processing FPS. A wake-lock indicator reports the browser's current lock, not a guarantee against OS suspension. Hardware focus changes can alter apparent geometry: inspect alignment and realign if necessary. Desktop mocked settings and synthetic camera tests do not establish iPhone/Android control availability or optical performance.
 
-## Guided color / laser calibration
+## Exposure-first calibration and immediate-onset retest
 
-After alignment, select **Guided color / laser calibration** on the phone. Keep
-both pages foregrounded and hold fire during the stepped RGB/grayscale chart.
-The projector must acknowledge each display before sampling starts. Each step
-settles for 2.2 seconds, then samples for 1.4 seconds. Excess brightness drift,
-insufficient frames, connection loss or camera stalls leave detection disarmed.
+Align once, then select **Guided color / laser calibration**. Hold fire while the fixed RGB/grayscale chart is measured. Capture the exposure report: supported/unavailable controls, manual lock status, measured white value, noise, clipping, final threshold and whether a verified video brightness floor was enabled. The projector chart should remain steady; camera exposure may change. Unsupported browser controls must be reported clearly. A setting which reads back but produces unchanged pixels must not claim successful adjustment. Browser support varies by phone/OS.
 
-On each dark, gray and bright background, fire **exactly three separate pulses**
-near the crosshair, at least one second apart. Select **I fired exactly 3 pulses**.
-A mismatch fails qualification; do not keep firing until the count reaches three.
-Hold fire during each subsequent no-fire check. All nine pulses and all three
-quiet checks must pass before Arm becomes available. The measured threshold is
-held fixed throughout the laser checks and later scene changes. Alignment and
-screen zero are retained. The older baseline and manual sensitivity remain available.
+On dark, gray and bright backgrounds, fire exactly three pulses, then select **I fired exactly 3 pulses**. There is no one-second spacing requirement. Let each no-fire check finish. Extra detections pause that phase and raise the threshold; fewer detections lower it down to the measured noise floor. Select **Retry this background** after adjustment. Completed earlier phases, geometry and zero should remain intact. All nine pulses and three quiet checks must pass before arming.
 
-This measures temporal selected-color noise across the chart brightness steps,
-brightness stability and clipping. It does not invert a camera color matrix,
-or learn a video classifier. With the labeled exposure option enabled, a clipped
-laser-check background can reduce supported exposure compensation by a bounded
-step, verified through the camera settings API, up to three attempts. Every
-change restarts all measurements and pulse checks. Unsupported, rejected or
-ignored settings do not qualify. Other hardware settings are untouched. If clipped or
-unstable, cancel, return to the range and use supported camera exposure controls
-(or reduce projector brightness), then rerun. Camera exposure controls remain
-browser/hardware dependent. The controlled laser checks qualify this threshold;
-they do not prove detection against every video frame.
+Return these results, keeping lighting and sensitivity fixed within each run:
 
-Return: phone/browser, laser color/device, threshold, any failed stage and its
-exact message, and detected/actual counts for 100 emissions in stationary 3D,
-moving 3D and the same video segment. Record no-fire false positives for 100
-seconds in each mode, duplicates, and video candidate/accepted/rejection counts.
-Keep Balanced and the same pulse-duration setting for this comparison. If the
-phone candidate count rises but video acceptance does not, report the rejection
-reasons; if neither rises, report pulse visibility in the camera preview. Do not
-change sensitivity mid-test. Software camera tests do not establish hardware
-recall or a false-positive rate.
+| Test | Record |
+| --- | --- |
+| Setup | Phone/browser/OS, camera settings exposed, projector, laser/color, distance, room light, processing FPS |
+| Calibration | Full report, threshold, exposure/lock status, brightness floor, failed phase and exact message |
+| Stationary 3D | Actual 100 emissions, registered events, separately observed misses and extras |
+| Moving 3D | Same counts; whether markers stay at the first visible flash |
+| Video | Same first 100 seconds of the previous clip; actual/registered counts, candidate/accepted/rejection deltas |
+| Rapid pairs | Number of pairs, approximate spacing, missing second events and duplicates; compare stationary versus moving spots |
+| No-fire | False events over 100 seconds in stationary 3D, moving 3D and the video |
+| Long session | Repeat pulses after 5 seconds, 30 seconds and several minutes; note any loss of detection or calibration |
 
-## Moving-pulse duplicate retest
+Use Balanced initially. The old maximum-pulse setting has been removed. No time-based shot cooldown or pulse-end confirmation remains. The first accepted compact observation supplies the marker, timestamp and review image. A camera-visible off-frame immediately separates emissions. If the camera never samples a gap, software cannot reliably split emissions; an actual flicker can conversely cause an extra event. If the first frame is already a streak, its earlier unsampled origin cannot be recovered.
 
-The detector now treats an emission as a screen-wide pulse instead of following
-only a small neighborhood. It preserves the first accepted compact flash and
-suppresses later positions, fragmented tails and long thin streaks. Rearming
-requires at least two dark observations spanning 40 ms; a single dark frame does
-not rearm. There is no fixed elapsed-pulse timeout that releases a lit tail.
-Source-explained impact marks are excluded from continuation. Broad color changes
-(over 2% of the rectified image) are treated as background, not laser evidence.
-
-Repeat 100 emissions stationary, then 100 with deliberate muzzle movement, in
-3D and video. Record total detections, duplicates, misses, threshold, frame rate
-and whether the dot remains at the beginning of each visible streak. Include
-spaced shots and faster pairs. Distinct same-color pulses with no camera-visible
-dark interval cannot reliably be separated; this is one pulse stream per phone,
-not simultaneous-shooter attribution. YouTube color motion remains ambiguous
-without source pixels; verify recall as well as duplicate suppression.
-
-If the first camera exposure already contains only a smear, the software cannot
-recover an earlier unsampled strike or infer which end came first. It retains
-the earliest accepted compact observation; do not interpret this as exact laser
-onset timing below the camera's exposure/frame interval.
+Immediate video output no longer uses future duration to reject a persistent colored highlight. Source subtraction, scene-cut/local-motion guards and a brightness floor (only when verified by all nine flashes) mitigate false positives, but arbitrary YouTube flashes remain ambiguous. Both recall and no-fire performance need physical testing. Automated fixtures are regression checks, not measured hardware recall, latency or false-positive rates.

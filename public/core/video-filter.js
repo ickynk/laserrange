@@ -1,8 +1,7 @@
-import { followPulse } from "./pulse-track.js";
 import { chroma } from "./detector.js";
 
-// Camera-only video is ambiguous: require a compact, stationary, short flash.
-// Source-backed video uses this as an additional guard after source subtraction.
+// Causal onset guards: accept/reject on the current frame, never wait for an
+// emission to end. Camera-only colored flashes remain review-only/ambiguous.
 export class VideoPulseFilter {
   constructor(width, height) {
     this.width = width;
@@ -11,7 +10,6 @@ export class VideoPulseFilter {
   }
   reset() {
     this.previous = null;
-    this.pending = [];
     this.rejected = 0;
     this.reasons = {};
     this.candidates = 0;
@@ -50,11 +48,8 @@ export class VideoPulseFilter {
     frame,
     candidates,
     time,
-    { color, threshold, maxDuration = 350, profile = "strict", image } = {},
+    { color, threshold, profile = "balanced", brightnessFloor = 0, image } = {},
   ) {
-    maxDuration = Number.isFinite(maxDuration)
-      ? Math.max(80, Math.min(1000, maxDuration))
-      : 350;
     const strict = profile === "strict";
     const sensitive = profile === "sensitive";
     const maxGap = strict ? 250 : sensitive ? 700 : 500;
@@ -70,7 +65,6 @@ export class VideoPulseFilter {
     if (!previous) return [];
     if (gap) {
       this.reject("frame gap");
-      this.pending = [];
       return [];
     }
     let changed = 0,
@@ -87,90 +81,19 @@ export class VideoPulseFilter {
     }
     if (changed / total > (strict ? 0.15 : sensitive ? 0.7 : 0.45)) {
       this.reject("scene change");
-      this.pending = [];
       return [];
     }
-    const confirmed = [],
-      keep = [];
-    for (const p of this.pending) {
-      const signal = this.signal(frame, p, color, threshold);
-      const continuation =
-        !strict &&
-        followPulse(
-          frame,
-          p.background,
-          p.track,
-          this.width,
-          this.height,
-          color,
-          threshold,
-          p.radius * 2,
-        );
-      const traveled =
-        continuation && Math.hypot(continuation.x - p.x, continuation.y - p.y);
-      // A fading trail can move without becoming another shot. A rigid,
-      // equally bright translated object remains ambiguous and is rejected.
-      const fadingTrail = continuation && continuation.peak <= p.peak * 0.8;
-      if (continuation && (!traveled || traveled <= motionLimit || fadingTrail))
-        p.track = continuation;
-      const values = this.patch(frame, p.x, p.y, color, p.radius);
-      const coreActive = p.core.filter(
-        ({ i, peak }) =>
-          values[i] - p.before[i] > Math.max(threshold * 0.6, peak * 0.35),
-      ).length;
-      const ended = strict
-        ? signal.count < 2
-        : coreActive <= p.core.length * 0.25;
-      if (time - p.lastFrame > maxGap) this.reject("frame gap");
-      else if (time - p.time > maxDuration) this.reject("pulse too long");
-      else if (strict && signal.drift > motionLimit) this.reject("movement");
-      else if (
-        !strict &&
-        continuation &&
-        traveled > motionLimit &&
-        !fadingTrail
-      )
-        this.reject("movement");
-      else if (!strict && ended && continuation && fadingTrail) {
-        p.lastFrame = time;
-        keep.push(p);
-      } else if (ended) {
-        // Reject a bright object which has simply moved beside the original spot.
-        if (
-          signal.count >= p.core.length * 0.6 &&
-          signal.count <= p.core.length * 2 &&
-          signal.drift > motionLimit &&
-          signal.drift < p.radius
-        )
-          this.reject("movement");
-        else {
-          confirmed.push({ ...p.hit, time: p.time, image: p.image });
-          this.confirmed++;
-        }
-      } else {
-        p.lastFrame = time;
-        keep.push(p);
-      }
-    }
-    this.pending = keep;
+    const confirmed = [];
     let snapshot;
     for (const hit of candidates.slice(0, 8)) {
       const x = Math.round(hit.x * (this.width - 1));
       const y = Math.round(hit.y * (this.height - 1));
       const radius = Math.max(4, Math.round(this.width * 0.02));
-      if (this.pending.some((p) => Math.hypot(p.x - x, p.y - y) <= radius))
-        continue;
-      if (this.pending.length >= 8) {
-        this.reject("candidate limit");
-        continue;
-      }
       const p = {
         x,
         y,
         radius,
         before: this.patch(previous, x, y, color, radius),
-        background: previous,
-        track: { x, y },
         time,
         lastFrame: time,
         hit,
@@ -211,9 +134,35 @@ export class VideoPulseFilter {
         this.reject("moving background");
         continue;
       }
+      // A measured ceiling is used only when all nine calibration flashes
+      // demonstrated headroom over the known chart. Never invent that margin.
+      let peakBrightness = 0;
+      for (const { i } of p.core) {
+        const px = Math.max(
+          0,
+          Math.min(this.width - 1, x + (i % size) - radius),
+        );
+        const py = Math.max(
+          0,
+          Math.min(this.height - 1, y + Math.floor(i / size) - radius),
+        );
+        peakBrightness = Math.max(
+          peakBrightness,
+          frame[(py * this.width + px) * 4 + (color === "green" ? 1 : 0)],
+        );
+      }
+      if (peakBrightness < brightnessFloor) {
+        this.reject("below calibrated brightness");
+        continue;
+      }
+      // Strict tightens spatial evidence; it does not add a confirmation delay.
+      if (strict && signal.count > Math.max(16, p.core.length * 2)) {
+        this.reject("diffuse onset");
+        continue;
+      }
       snapshot ??= image?.();
-      p.image = snapshot;
-      this.pending.push(p);
+      confirmed.push({ ...hit, time, image: snapshot });
+      this.confirmed++;
     }
     return confirmed;
   }
