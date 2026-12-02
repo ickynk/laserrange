@@ -1557,15 +1557,22 @@ async function connectHost(explicitToken) {
     } catch {}
     $("hostAccess").hidden = true;
     session = data;
-    $("pairCode").textContent = data.code;
     $("phoneOrigin").value = data.publicOrigin || location.origin;
     $("pairingHelp").textContent = data.requirePhoneToken
       ? "Remote pairing: scan the QR or open the full phone link. The six-digit code alone is disabled. Treat the phone link as private."
       : "Scan the QR, open the phone link, or enter the six-digit code. Phones need trusted HTTPS. Treat the phone link as private.";
-    await updatePairLink();
     channel = new Channel({ role: "host", token: data.token });
+    let pairingShown = false;
     channel
       .on("joined", (m) => {
+        // The server accepts a phone only while its operator is connected.
+        // Publishing the code earlier let a fast phone fail pairing and use
+        // up one of its limited attempts.
+        if (!pairingShown) {
+          pairingShown = true;
+          $("pairCode").textContent = data.code;
+          updatePairLink();
+        }
         sendVoiceState();
         notice(
           m.reconnected
