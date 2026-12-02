@@ -225,7 +225,7 @@ for (const separate of [false, true])
           z: -4,
           path: [],
           backRole: "no-shoot",
-          turn: { enabled: true, angle: 180, hold: 2, duration: 0.3 },
+          turn: { enabled: true, angle: 180, hold: 4, duration: 0.3 },
         },
       ];
       return s;
@@ -252,7 +252,17 @@ for (const separate of [false, true])
     await page.waitForTimeout(250);
     await fire();
     await expect(page.locator("#statHits")).toHaveText("1");
-    await page.waitForTimeout(2300);
+    // Wait on the scene clock, not wall time: on a loaded host a fixed delay
+    // drifted past the back face (presented 4.3–8.3 s) to the front again.
+    const sceneSeconds = async () => {
+      const [minutes, seconds] = (
+        await page.locator("#clock").textContent()
+      ).split(":");
+      return Number(minutes) * 60 + Number(seconds);
+    };
+    await expect
+      .poll(sceneSeconds, { intervals: [50], timeout: 10000 })
+      .toBeGreaterThan(5);
     await fire();
     await expect(page.locator("#statNoShoots")).toHaveText("1");
     await page.locator("#stopRun").click();
