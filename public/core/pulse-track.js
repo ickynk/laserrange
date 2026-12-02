@@ -53,7 +53,8 @@ export function advancePulse(
         maxX = 0,
         minY = height,
         maxY = 0,
-        rising = 0;
+        rising = 0,
+        peak = -Infinity;
       while (queue.length) {
         const q = queue.pop(),
           x = q % width,
@@ -67,6 +68,7 @@ export function advancePulse(
         maxY = Math.max(maxY, y);
         if (chroma(frame, q * 4) - chroma(previous, q * 4) >= threshold * 0.4)
           rising++;
+        peak = Math.max(peak, chroma(frame, q * 4));
         for (const n of [q - 1, q + 1, q - width, q + width])
           if (
             n >= 0 &&
@@ -78,7 +80,10 @@ export function advancePulse(
             queue.push(n);
           }
       }
-      if (pixels.length >= 2)
+      // A guarded track (track.floor set) follows only laser-like content: a
+      // track would otherwise latch onto a moving projected object after the
+      // emission ends and swallow a later shot as its "continuation".
+      if (pixels.length >= 2 && !(peak < track.floor))
         blobs.push({
           pixels,
           rising,
@@ -102,7 +107,11 @@ export function advancePulse(
   const nearby = heads.find((b) => distance(b) <= Math.max(4, width * 0.03));
   // With no sampled off-frame, a displaced foreground is ambiguous with a
   // moving emission. Follow its first appearance, never move the published hit.
-  const next = nearby || heads.find((b) => b.rising >= 2);
+  // Only tracks of accepted laser shots may follow a displaced emission; a
+  // track of unverified or rejected projected motion (jump === false) follows
+  // nearby content only, so it can never capture a distant laser onset.
+  const next =
+    nearby || (track.jump === false ? null : heads.find((b) => b.rising >= 2));
   if (!next) return null;
   const owned = [next];
   // Disconnected thin streaks can accompany the compact moving head.

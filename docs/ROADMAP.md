@@ -104,3 +104,11 @@ Completed in editor/pairing/audio revision:
 - Persistent operator key and saved data; separate strong phone QR keys with remote code-only pairing disabled.
 - Docker presets for existing HTTPS proxies/tunnels and a Caddy public-domain gateway; restart/health checks and backup/update guidance.
 - Remaining: real Windows/macOS launcher acceptance, phone certificate trust, home DNS/router/tunnel commissioning and WAN hardware measurements. A standalone executable and bundled offline dependencies are not included.
+
+### Moving-scene false-positive guard — implemented, physical retest pending
+
+- Scene-color rule against every source frame in the latency span, applied only where projected content moves; impact located from the laser pixels alone.
+- Continuation tracking can no longer let moving scenery swallow genuine shots.
+- Wait for a source frame rendered after capture without changing capture time; per-frame confidence after all onsets are judged; calibrated brightness floor in the 3D range.
+- Balanced/Strict/Off phone setting and rejection reasons in Range Health.
+- Remaining: physical no-fire and recall counts on moving drills (see HARDWARE-VALIDATION.md, “Moving-scene filter retest”).

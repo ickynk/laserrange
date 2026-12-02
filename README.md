@@ -40,6 +40,7 @@ No build step, database, paid service, or native mobile app is needed. Dependenc
 - Browser rear camera, automatic black-and-white coded-marker alignment with an independent center check and manual numbered-crosshair fallback, perspective rectification, ambient baseline, three test pulses, red/green selection, and adjustable threshold.
 - Optional five-shot screen zero per shooter, with reviewed correction, group checks and reset on alignment changes.
 - Experimental reference-frame subtraction, compact-blob detection, temporal pulse filtering, uncertainty flags, stale-reference handling, and readiness reset on disruption.
+- Moving-scene filter (Balanced/Strict/Off): while projected content moves, a strike must be clearly more saturated than the nearby projected content, and tracking no longer lets moving scenery swallow genuine shots. Rejection reasons appear in Range Health. Stationary-scene detection is unchanged.
 - Raycast hit/miss/no-shoot scoring that accounts for barriers and historical scene time; screen position and approximate first-shot/split timing; audible start tone.
 - Uploaded-video playback with source-frame snapshots and manual scoring. YouTube IFrame playback with **phone camera snapshots**, manual scoring, and reduced-confidence detection.
 - Small persistent impact dots on targets and barriers, attached to their 3D surfaces so they follow target movement. Misses and uncertain/video events retain small screen-position dots. New sessions clear the marks.

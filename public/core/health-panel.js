@@ -321,7 +321,7 @@ export function installHealthPanel({
             `${latest.candidates ?? 0} / ${latest.confirmed ?? 0}`,
           ],
           [
-            "Video rejections",
+            "Rejected candidates · video / moving scene",
             Object.entries(latest.reasons || {})
               .map(([k, v]) => `${k}: ${v}`)
               .join(", ") || "None reported",

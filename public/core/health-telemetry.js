@@ -12,6 +12,8 @@ export function sanitizeHealth(m) {
     "moving background",
     "candidate limit",
     "unstable onset",
+    "below calibrated brightness",
+    "scene color",
   ]) {
     const n = number(m.reasons?.[key], 0, 1e9);
     if (n !== null) reasons[key] = n;

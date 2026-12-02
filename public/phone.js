@@ -309,6 +309,24 @@ $("connect").onclick = () => {
     })
     .on("fault", notify);
 };
+// Video and moving-scene rejections share Range Health's reason counters.
+function combinedReasons() {
+  const out = { ...videoFilter.reasons };
+  for (const [reason, count] of Object.entries(detector.reasons))
+    out[reason] = (out[reason] || 0) + count;
+  return out;
+}
+const motionProfileKey = "laser-range.motion-filter";
+try {
+  const saved = localStorage.getItem(motionProfileKey);
+  if (["balanced", "strict", "off"].includes(saved))
+    $("motionFilterProfile").value = saved;
+} catch {}
+$("motionFilterProfile").addEventListener("change", () => {
+  try {
+    localStorage.setItem(motionProfileKey, $("motionFilterProfile").value);
+  } catch {}
+});
 async function receiveReference(m) {
   try {
     const bitmap = new Image();
@@ -1128,8 +1146,19 @@ function processFrame() {
       lastReferenceAge = ref ? clock - ref.time : 9999;
       const videoMode = mode !== "3d" && !patternActive && !testing;
       if (ref) detector.photometric(out.data, ref.data);
+      // The moving-scene guard applies to the 3D range and uploaded video
+      // (both supply source frames) and to the static pulse check, so
+      // qualification exercises the live path. YouTube has no source frames.
+      // Only the 3D range waits for the next source frame: the video onset
+      // filter must examine the same camera frame as the detector.
+      const guarded = mode !== "youtube" || patternActive || testing;
+      const liveRange = mode === "3d" && !patternActive && !testing;
       let hits = detector.detect(out.data, ref?.data, clock, {
         temporalOnly: !ref,
+        history: referenceHistory,
+        motion: guarded ? $("motionFilterProfile").value : "off",
+        defer: liveRange,
+        brightnessFloor: liveRange ? videoBrightnessFloor : 0,
       });
       if (videoMode) {
         // Uploaded media has a readable source: do not turn missing frames into shots.
@@ -1187,6 +1216,13 @@ function processFrame() {
     frameCount = 0;
     $("cameraTelemetry").textContent =
       `${Math.round(fps)} fps · ${detector.color} · ${adaptingUntil ? "ADJUSTING" : armed ? "ARMED" : "disarmed"} · ${detectedShots} live detections · source reference ${lastReferenceAge >= 9999 ? "unavailable" : Math.round(lastReferenceAge) + " ms"}`;
+    const motionCounts = Object.entries(detector.reasons)
+      .map(([reason, count]) => `${count} ${reason}`)
+      .join(", ");
+    $("motionFilterStatus").textContent =
+      $("motionFilterProfile").value === "off"
+        ? "Moving-scene filter off: every colored onset is reported as before."
+        : `Moving-scene filter ${$("motionFilterProfile").value} · ${motionCounts || "no rejections"} since last adjustment.`;
     let bright = 0,
       dark = 0,
       n = 0;
@@ -1211,7 +1247,7 @@ function processFrame() {
       suppressed: detector.suppressed,
       candidates: videoFilter.candidates,
       confirmed: videoFilter.confirmed,
-      reasons: videoFilter.reasons,
+      reasons: combinedReasons(),
       fps,
       referenceAge: lastReferenceAge,
       tests: testCount,

@@ -1,4 +1,10 @@
 import { advancePulse } from "./pulse-track.js";
+import {
+  motionProfile,
+  referenceSpan,
+  localCeiling,
+  sourceMoving,
+} from "./motion-guard.js";
 // Pure image-processing core. RGB values are 0–255; coordinates are normalized.
 export function chroma(data, i, color) {
   return color === "green"
@@ -16,6 +22,8 @@ export class LaserDetector {
   }
   reset() {
     this.tracks = [];
+    this.pending = [];
+    this.reasons = {};
     this.previous = null;
     this.lastShot = -Infinity;
     this.lastFrame = null;
@@ -42,6 +50,7 @@ export class LaserDetector {
       Math.min(160, (values[Math.floor(values.length * 0.999)] || 0) + 12),
     );
     this.tracks = [];
+    this.pending = [];
     this.previous = null;
     this.lastFrame = null;
     return this.threshold;
@@ -51,6 +60,7 @@ export class LaserDetector {
   adapt(frames, validatedThreshold) {
     if (frames.length < 10) throw Error("Not enough adaptation frames.");
     this.tracks = [];
+    this.pending = [];
     // Scene motion is not sensor noise. Keep the user's qualified threshold.
     this.lastFrame = null;
     this.threshold = validatedThreshold;
@@ -99,8 +109,25 @@ export class LaserDetector {
     this.gain = response.gain;
     this.offset = response.offset;
   }
-  detect(frame, reference, time, { temporalOnly = false } = {}) {
+  // `reference` is the chosen source frame's pixels. Passing `history` (the
+  // phone's time-stamped source frames, host clock) enables the moving-scene
+  // guard's check against every frame the camera could be showing.
+  detect(
+    frame,
+    reference,
+    time,
+    {
+      temporalOnly = false,
+      history = null,
+      motion = "off",
+      defer = false,
+      brightnessFloor = 0,
+    } = {},
+  ) {
     const { width: w, height: h } = this;
+    const profile = motionProfile(motion);
+    const released = this.#resolve(history, time);
+    if (released.length) this.lastShot = time;
     if (
       !this.previous ||
       (this.lastFrame !== null && time - this.lastFrame > 750)
@@ -108,13 +135,14 @@ export class LaserDetector {
       this.tracks = [];
       this.lastFrame = time;
       this.previous = new Uint8ClampedArray(frame);
-      return [];
+      return released;
     }
     this.lastFrame = time;
     // Track only the foreground belonging to each emission. A measured off
     // frame releases it immediately: no time-based cooldown or dark-frame quota.
     const continuations = [];
     this.tracks = this.tracks.filter((track) => {
+      if (track.rejected) return false;
       const footprint = advancePulse(
         frame,
         this.previous,
@@ -130,6 +158,7 @@ export class LaserDetector {
         },
       );
       if (!footprint) return false;
+      for (const blob of footprint) blob.track = track;
       continuations.push(...footprint);
       return true;
     });
@@ -163,7 +192,8 @@ export class LaserDetector {
     const components = [];
     for (let p = 0; p < mask.length; p++)
       if (mask[p]) {
-        const stack = [p];
+        const stack = [p],
+          members = [];
         mask[p] = 0;
         let count = 0,
           sx = 0,
@@ -178,6 +208,7 @@ export class LaserDetector {
             x = q % w,
             y = Math.floor(q / w);
           count++;
+          members.push(q);
           peakBrightness = Math.max(peakBrightness, frame[q * 4 + selected]);
           sx += x;
           sy += y;
@@ -210,6 +241,8 @@ export class LaserDetector {
             y: sy / count / (h - 1),
             pixels: count,
             peakBrightness,
+            members,
+            box: { minX, maxX, minY, maxY },
           });
       }
     // Camera sampling can split one tiny spot into several disconnected islands.
@@ -223,43 +256,232 @@ export class LaserDetector {
           Math.hypot((q.x - p.x) * (w - 1), (q.y - p.y) * (h - 1)) <=
           Math.max(2, w * 0.015),
       );
-      if (neighbor) neighbor.pixels += p.pixels;
-      else grouped.push({ ...p });
+      if (neighbor) {
+        neighbor.pixels += p.pixels;
+        neighbor.islands++;
+        neighbor.peakBrightness = Math.max(
+          neighbor.peakBrightness,
+          p.peakBrightness,
+        );
+        neighbor.members.push(...p.members);
+        const a = neighbor.box,
+          b = p.box;
+        neighbor.box = {
+          minX: Math.min(a.minX, b.minX),
+          maxX: Math.max(a.maxX, b.maxX),
+          minY: Math.min(a.minY, b.minY),
+          maxY: Math.max(a.maxY, b.maxY),
+        };
+      } else grouped.push({ ...p, members: [...p.members], islands: 1 });
     }
     this.suppressed += components.length - grouped.length;
     const fresh = grouped.filter((p) => {
       const x = p.x * (w - 1),
         y = p.y * (h - 1);
+      p.peakChroma = Math.max(
+        ...p.members.map((q) => chroma(frame, q * 4, this.color)),
+      );
       const continuing = continuations.some(
         (b) =>
           x >= b.minX - 2 &&
           x <= b.maxX + 2 &&
           y >= b.minY - 2 &&
-          y <= b.maxY + 2,
+          y <= b.maxY + 2 &&
+          // An unverified track (moving projected content awaiting or
+          // failing the guard) cannot claim a much more saturated onset:
+          // that is a laser landing on the moving object, not its edge.
+          !(
+            b.track.jump === false &&
+            p.peakChroma > b.track.peakChroma + this.threshold
+          ),
       );
       if (continuing) this.suppressed++;
       return !continuing && p.pixels <= Math.max(50, w * h * 0.0015);
     });
-    for (const p of fresh.slice(0, 8))
-      this.tracks.push({
+    // Without the guard (or without a source history) only the chosen frame
+    // is known, exactly as before.
+    const window =
+      profile && history && reference && !temporalOnly
+        ? referenceSpan(history, time, profile.span)
+        : { refs: [], bracketed: true };
+    // While the projection moves around a track, it must keep following
+    // content more saturated than anything projected nearby; otherwise it
+    // follows a moving target after the emission ends and swallows the next
+    // shot on it. Stationary regions keep the unguarded tracking behavior.
+    const selectedChannel = this.color === "red" ? 0 : 1;
+    const reach = profile ? Math.max(8, Math.round(w * profile.reach)) : 0;
+    const trackFloor = (p) => {
+      if (!profile) return undefined;
+      let floor = p.peakChroma * 0.5;
+      if (
+        window.refs.length >= 2 &&
+        sourceMoving(
+          window.refs,
+          p.box,
+          w,
+          h,
+          selectedChannel,
+          this.threshold,
+          this.gain,
+          reach,
+        )
+      )
+        floor = Math.max(
+          floor,
+          this.gain *
+            localCeiling(window.refs, p.box, w, h, selectedChannel, reach) +
+            this.offset +
+            this.threshold * 0.5,
+        );
+      return floor;
+    };
+    // Every onset is tracked so a continuing emission is not counted twice.
+    // Tracks of onsets the motion guard rejects are dropped (see reject).
+    for (const p of fresh.slice(0, 8)) {
+      p.track = {
         before: new Uint8ClampedArray(before),
         x: p.x * (w - 1),
         y: p.y * (h - 1),
-      });
+        peakChroma: p.peakChroma,
+        floor: trackFloor(p),
+        // With the guard on, long jumps are earned by being published.
+        jump: !profile,
+      };
+      this.tracks.push(p.track);
+    }
     this.tracks = this.tracks.slice(-8);
     this.previous.set(frame);
-    // Ambiguous simultaneous blobs stay review-only; never arbitrarily choose a shooter.
-    if (fresh.length) {
-      this.lastShot = time;
-      return fresh.map((p) => ({
+
+    // Candidates from one camera frame are released together, so confidence
+    // reflects every onset in that frame once each has been judged.
+    const group = { members: [], certain: !temporalOnly && !!reference };
+    for (const p of fresh) {
+      const verdict = this.#screen(p, frame, { brightnessFloor });
+      if (verdict) {
+        this.reject(verdict, p);
+        continue;
+      }
+      const candidate = {
         ...p,
-        confidence:
-          !temporalOnly && reference && components.length === 1
-            ? "high"
-            : "review",
-      }));
+        time,
+        gain: this.gain,
+        offset: this.offset,
+        profile,
+        judged: true,
+      };
+      // Wait briefly for the next source frame when the scene might be moving
+      // between the frames available now. The capture time is unchanged.
+      if (profile && defer && history && !window.bracketed) {
+        candidate.judged = false;
+        candidate.until = time + profile.defer;
+      } else {
+        const reason = this.#judge(candidate, window.refs, profile);
+        if (reason) {
+          this.reject(reason, candidate);
+          continue;
+        }
+      }
+      group.members.push(candidate);
     }
-    return [];
+    let out = released;
+    if (group.members.some((c) => !c.judged)) this.pending.push(group);
+    else if (group.members.length) out = [...released, ...this.#finish(group)];
+    if (out.length) this.lastShot = time;
+    return out;
+  }
+  // Ambiguous simultaneous blobs stay review-only; never arbitrarily choose a
+  // shooter. A fragmented spot also stays review-only (conservative), but
+  // rejected motion blobs elsewhere do not demote a lone genuine dot.
+  #finish(group) {
+    const high =
+      group.certain &&
+      group.members.length === 1 &&
+      group.members[0].islands === 1;
+    return group.members.map((c) =>
+      this.#publish({ ...c, confidence: high ? "high" : "review" }),
+    );
+  }
+  // Camera-only evidence, available immediately. Returns a rejection reason.
+  #screen(p, frame, { brightnessFloor }) {
+    if (brightnessFloor && p.peakBrightness < brightnessFloor)
+      return "below calibrated brightness";
+    p.samples = p.members.map((q) => ({
+      p: q,
+      c: chroma(frame, q * 4, this.color),
+    }));
+    return null;
+  }
+  // Source-dependent evidence: applied only where the projected content
+  // itself changes across the frames the camera could be showing.
+  #judge(c, refs, profile) {
+    if (!profile || refs.length < 2) return null;
+    const { width: w, height: h } = this;
+    const selected = this.color === "red" ? 0 : 1;
+    const reach = Math.max(8, Math.round(w * profile.reach));
+    // Stationary regions never reach the checks below: they behave exactly
+    // as without the guard.
+    if (
+      !sourceMoving(refs, c.box, w, h, selected, this.threshold, c.gain, reach)
+    )
+      return null;
+    const ceiling = localCeiling(refs, c.box, w, h, selected, reach);
+    const floor =
+      c.gain * ceiling + c.offset + this.threshold * profile.peakFactor;
+    if (c.peakChroma < floor) return "scene color";
+    // Only pixels clearly more saturated than the local projected content
+    // belong to the emission. Report their center, so moving content that
+    // merged with the dot cannot drag the published impact point.
+    const laser = c.samples.filter((s) => s.c >= floor);
+    if (laser.length < c.samples.length) {
+      let sx = 0,
+        sy = 0;
+      for (const { p } of laser) {
+        sx += p % w;
+        sy += Math.floor(p / w);
+      }
+      c.x = sx / laser.length / (w - 1);
+      c.y = sy / laser.length / (h - 1);
+      c.pixels = laser.length;
+    }
+    return null;
+  }
+  #publish(c) {
+    if (c.track) c.track.jump = true;
+    return {
+      x: c.x,
+      y: c.y,
+      pixels: c.pixels,
+      peakBrightness: c.peakBrightness,
+      confidence: c.confidence,
+      time: c.time,
+    };
+  }
+  // Release candidates whose next source frame has arrived (or that waited
+  // the profile's maximum), judging them against the full bracket.
+  #resolve(history, time) {
+    if (!this.pending.length) return [];
+    const out = [];
+    this.pending = this.pending.filter((group) => {
+      group.members = group.members.filter((c) => {
+        if (c.judged) return true;
+        const window = referenceSpan(history, c.time, c.profile.span);
+        if (!window.bracketed && time < c.until) return true;
+        c.judged = true;
+        const reason = this.#judge(c, window.refs, c.profile);
+        if (reason) this.reject(reason, c);
+        return !reason;
+      });
+      if (group.members.some((c) => !c.judged)) return true;
+      out.push(...this.#finish(group));
+      return false;
+    });
+    return out;
+  }
+  reject(reason, candidate = null) {
+    this.reasons[reason] = (this.reasons[reason] || 0) + 1;
+    // Stop following rejected projected motion: its track would otherwise
+    // swallow a genuine dot landing on the moving object as a "continuation".
+    if (candidate?.track) candidate.track.rejected = true;
   }
 }
 export function chooseReference(camera, history, time, maxAge = 400) {

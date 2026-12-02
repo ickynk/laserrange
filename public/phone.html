@@ -154,6 +154,18 @@
             /><span id="thresholdValue">55</span></label
           >
           <label
+            >Moving-scene filter<select id="motionFilterProfile">
+              <option value="balanced" selected>Balanced · recommended</option>
+              <option value="strict">Strict · fewest motion false shots</option>
+              <option value="off">Off · previous behavior</option>
+            </select></label
+          >
+          <p id="motionFilterStatus" class="hint">
+            While projected content moves, a strike must be clearly more
+            saturated than the content around it (3D and uploaded video).
+            Stationary scenes are unaffected; shot timing is preserved.
+          </p>
+          <label
             >Video filter<select id="videoFilterProfile">
               <option value="balanced" selected>Balanced · recommended</option>
               <option value="strict">Strict · tighter onset checks</option>

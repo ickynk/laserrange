@@ -183,3 +183,14 @@ Return these results, keeping lighting and sensitivity fixed within each run:
 Use Balanced initially. The old maximum-pulse setting has been removed. No time-based shot cooldown or pulse-end confirmation remains. The first accepted compact observation supplies the marker, timestamp and review image. A camera-visible off-frame immediately separates emissions. If the camera never samples a gap, software cannot reliably split emissions; an actual flicker can conversely cause an extra event. If the first frame is already a streak, its earlier unsampled origin cannot be recovered.
 
 Immediate video output no longer uses future duration to reject a persistent colored highlight. Source subtraction, scene-cut/local-motion guards and a brightness floor (only when verified by all nine flashes) mitigate false positives, but arbitrary YouTube flashes remain ambiguous. Both recall and no-fire performance need physical testing. Automated fixtures are regression checks, not measured hardware recall, latency or false-positive rates.
+
+## Moving-scene filter retest
+
+The phone's **Moving-scene filter** (Balanced by default) rejects onsets that are not clearly more saturated than the projected content moving around them, in the 3D range and uploaded video. Keep alignment, threshold and lighting fixed, and record the counts shown under the filter and in Range Health for each run:
+
+1. **No-fire, moving:** run a scenario with moving targets and a moving camera path for 100 seconds without firing. Record scored and review-only events with the filter on Balanced, then Strict, then Off. Off reproduces the previous behavior and serves as the baseline.
+2. **Recall, moving:** fire 20 counted emissions at moving targets (including directly onto a moving cardboard target) and 20 at the background while the camera path moves. Record registered, missed and duplicate events for Balanced, Strict and Off. The previous detector could lose shots during motion; compare the counts.
+3. **Recall, stationary:** repeat 20 emissions on a stationary scene. Counts should match the previous stationary baseline; the scene-color rule does not run where the projection is still.
+4. If genuine shots are rejected, note the rejection reason shown (`scene color`, `below calibrated brightness`) and the laser and target colors involved. A dim laser on strongly red moving content is the expected limit. Use Balanced if Strict loses shots; use Off only for comparison.
+
+In the 3D range a shot may be released shortly after capture while the phone waits for a later source frame (normally under ~100 ms on a LAN, at most 300 ms Balanced / 400 ms Strict). Scoring uses the capture time. Note whether the shot sound or marker delay is noticeable.
