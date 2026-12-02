@@ -49,7 +49,30 @@ export function referenceSpan(history, time, span) {
   const refs = (history || [])
     .filter((r) => r.time >= time - span && r.time <= time + 50)
     .sort((a, b) => a.time - b.time);
-  return { refs, bracketed: refs.some((r) => r.time >= time - 20) };
+  // Any frame drawn at or after capture brackets the displayed scene, even if
+  // it falls outside the span (frames arrive ~90 ms apart).
+  const bracketed = (history || []).some((r) => r.time >= time - 20);
+  return { refs, bracketed };
+}
+
+// Most saturated laser-channel chroma anywhere in a source frame, shared by
+// at least four pixels: single JPEG noise pixels are ignored, but even a
+// small distant target is counted. Cached on the (immutable) frame object.
+export function sceneCeiling(ref, selected) {
+  const key = selected ? "ceilingGreen" : "ceilingRed";
+  if (ref[key] !== undefined) return ref[key];
+  const bins = new Uint32Array(511);
+  for (let i = 0; i < ref.data.length; i += 4)
+    bins[chromaAt(ref.data, i, selected) + 255]++;
+  let seen = 0,
+    ceiling = -255;
+  for (let b = 510; b >= 0; b--)
+    if ((seen += bins[b]) >= 4) {
+      ceiling = b - 255;
+      break;
+    }
+  ref[key] = ceiling;
+  return ceiling;
 }
 
 function clampBox(box, pad, width, height) {
@@ -88,6 +111,25 @@ export function sourceMoving(
       }
       if ((hi - lo) * Math.max(1, gain) >= limit) return true;
     }
+  return false;
+}
+
+// True when the projected laser-channel chroma changes anywhere across the
+// candidate source frames (sampled sparsely): the scene is moving.
+export function sceneMoving(refs, selected, threshold, gain) {
+  if (refs.length < 2) return false;
+  const limit = threshold * 0.5;
+  let changed = 0;
+  for (let i = 0; i < refs[0].data.length; i += 4 * 7) {
+    let lo = Infinity,
+      hi = -Infinity;
+    for (const r of refs) {
+      const c = chromaAt(r.data, i, selected);
+      if (c < lo) lo = c;
+      if (c > hi) hi = c;
+    }
+    if ((hi - lo) * Math.max(1, gain) >= limit && ++changed >= 3) return true;
+  }
   return false;
 }
 

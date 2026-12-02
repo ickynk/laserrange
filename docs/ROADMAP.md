@@ -109,6 +109,6 @@ Completed in editor/pairing/audio revision:
 
 - Scene-color rule against every source frame in the latency span, applied only where projected content moves; impact located from the laser pixels alone.
 - Continuation tracking can no longer let moving scenery swallow genuine shots.
-- Wait for a source frame rendered after capture without changing capture time; per-frame confidence after all onsets are judged; calibrated brightness floor in the 3D range.
+- Normal shots released immediately; only candidates near projected colors wait for the matching source frame, without changing capture time. Per-frame confidence after all onsets are judged; calibrated brightness floor in the 3D range.
 - Balanced/Strict/Off phone setting and rejection reasons in Range Health.
 - Remaining: physical no-fire and recall counts on moving drills (see HARDWARE-VALIDATION.md, “Moving-scene filter retest”).

@@ -3,6 +3,8 @@ import {
   motionProfile,
   referenceSpan,
   localCeiling,
+  sceneCeiling,
+  sceneMoving,
   sourceMoving,
 } from "./motion-guard.js";
 // Pure image-processing core. RGB values are 0–255; coordinates are normalized.
@@ -138,6 +140,32 @@ export class LaserDetector {
       return released;
     }
     this.lastFrame = time;
+    // Without the guard (or without a source history) only the chosen frame
+    // is known, exactly as before.
+    const window =
+      profile && history && reference && !temporalOnly
+        ? referenceSpan(history, time, profile.span)
+        : { refs: [], bracketed: true };
+    // While the projection moves, a guarded track may only follow content
+    // more saturated than anything projected: after an emission ends, its
+    // track could otherwise jump onto a moving target and swallow the next
+    // shot as its "continuation". Re-evaluated every frame; while nothing
+    // moves, tracks behave exactly as without the guard.
+    const selectedChannel = this.color === "red" ? 0 : 1;
+    const sceneFloor =
+      profile &&
+      window.refs.length >= 2 &&
+      sceneMoving(window.refs, selectedChannel, this.threshold, this.gain)
+        ? this.gain *
+            Math.max(
+              ...window.refs.map((r) => sceneCeiling(r, selectedChannel)),
+            ) +
+          this.offset +
+          this.threshold * 0.5
+        : -Infinity;
+    for (const track of this.tracks)
+      if (track.base !== undefined)
+        track.floor = Math.max(track.base, sceneFloor);
     // Track only the foreground belonging to each emission. A measured off
     // frame releases it immediately: no time-based cooldown or dark-frame quota.
     const continuations = [];
@@ -298,43 +326,6 @@ export class LaserDetector {
       if (continuing) this.suppressed++;
       return !continuing && p.pixels <= Math.max(50, w * h * 0.0015);
     });
-    // Without the guard (or without a source history) only the chosen frame
-    // is known, exactly as before.
-    const window =
-      profile && history && reference && !temporalOnly
-        ? referenceSpan(history, time, profile.span)
-        : { refs: [], bracketed: true };
-    // While the projection moves around a track, it must keep following
-    // content more saturated than anything projected nearby; otherwise it
-    // follows a moving target after the emission ends and swallows the next
-    // shot on it. Stationary regions keep the unguarded tracking behavior.
-    const selectedChannel = this.color === "red" ? 0 : 1;
-    const reach = profile ? Math.max(8, Math.round(w * profile.reach)) : 0;
-    const trackFloor = (p) => {
-      if (!profile) return undefined;
-      let floor = p.peakChroma * 0.5;
-      if (
-        window.refs.length >= 2 &&
-        sourceMoving(
-          window.refs,
-          p.box,
-          w,
-          h,
-          selectedChannel,
-          this.threshold,
-          this.gain,
-          reach,
-        )
-      )
-        floor = Math.max(
-          floor,
-          this.gain *
-            localCeiling(window.refs, p.box, w, h, selectedChannel, reach) +
-            this.offset +
-            this.threshold * 0.5,
-        );
-      return floor;
-    };
     // Every onset is tracked so a continuing emission is not counted twice.
     // Tracks of onsets the motion guard rejects are dropped (see reject).
     for (const p of fresh.slice(0, 8)) {
@@ -343,7 +334,8 @@ export class LaserDetector {
         x: p.x * (w - 1),
         y: p.y * (h - 1),
         peakChroma: p.peakChroma,
-        floor: trackFloor(p),
+        base: profile ? p.peakChroma * 0.5 : undefined,
+        floor: profile ? Math.max(p.peakChroma * 0.5, sceneFloor) : undefined,
         // With the guard on, long jumps are earned by being published.
         jump: !profile,
       };
@@ -369,17 +361,27 @@ export class LaserDetector {
         profile,
         judged: true,
       };
-      // Wait briefly for the next source frame when the scene might be moving
-      // between the frames available now. The capture time is unchanged.
-      if (profile && defer && history && !window.bracketed) {
+      const reason = this.#judge(candidate, window.refs, profile);
+      if (reason) {
+        // A later source frame can only add projected content: rejection
+        // against the frames available now is final.
+        this.reject(reason, candidate);
+        continue;
+      }
+      // The frame the camera was showing may not have arrived yet. Wait for
+      // it only when it could change the verdict: a candidate far more
+      // saturated than anything in the whole projected scene is released
+      // immediately (normal laser shots), so feedback is not delayed. The
+      // capture time is unchanged either way.
+      if (
+        profile &&
+        defer &&
+        history &&
+        !window.bracketed &&
+        !this.#beyondScene(candidate, window.refs, profile)
+      ) {
         candidate.judged = false;
         candidate.until = time + profile.defer;
-      } else {
-        const reason = this.#judge(candidate, window.refs, profile);
-        if (reason) {
-          this.reject(reason, candidate);
-          continue;
-        }
       }
       group.members.push(candidate);
     }
@@ -444,6 +446,15 @@ export class LaserDetector {
       c.pixels = laser.length;
     }
     return null;
+  }
+  #beyondScene(c, refs, profile) {
+    if (!refs.length) return false;
+    const selected = this.color === "red" ? 0 : 1;
+    const ceiling = Math.max(...refs.map((r) => sceneCeiling(r, selected)));
+    return (
+      c.peakChroma >=
+      c.gain * ceiling + c.offset + this.threshold * profile.peakFactor
+    );
   }
   #publish(c) {
     if (c.track) c.track.jump = true;

@@ -76,14 +76,13 @@ function run({
     const camera = scene({ targets: layout(at), dots, noise: cameraNoise });
     const history = sources.filter((s) => s.time + network <= t).slice(-20);
     const ref = chooseReference(camera, history, t);
-    hits.push(
-      ...d.detect(camera, ref?.data, t, {
-        temporalOnly: !ref,
-        history,
-        motion,
-        defer: true,
-      }),
-    );
+    for (const hit of d.detect(camera, ref?.data, t, {
+      temporalOnly: !ref,
+      history,
+      motion,
+      defer: true,
+    }))
+      hits.push({ ...hit, releasedAt: t });
   }
   // Flush anything still waiting for a later source frame.
   hits.push(
@@ -94,7 +93,8 @@ function run({
       defer: true,
     }),
   );
-  const found = new Set();
+  const found = new Set(),
+    holds = [];
   let falseShots = 0;
   for (const h of hits) {
     const k = shown.findIndex(
@@ -104,13 +104,16 @@ function run({
         Math.abs(h.y * (H - 1) - s.xy[1] - 1) <= 3 &&
         Math.abs(h.time - s.t) <= 50,
     );
-    if (k >= 0) found.add(k);
-    else falseShots++;
+    if (k >= 0) {
+      found.add(k);
+      holds.push(h.releasedAt - h.time);
+    } else falseShots++;
   }
   return {
     hits,
     falseShots,
     missed: shown.length - found.size,
+    holds,
     reasons: d.reasons,
   };
 }
@@ -186,6 +189,26 @@ for (const s of scenarios) {
       assert.ok(rejected > 0, "rejections must be reported for accountability");
     });
 }
+
+test("Laser shots in moving drills are released without waiting; waits stay bounded", () => {
+  for (const s of scenarios.slice(0, 2))
+    for (const motion of ["balanced", "strict"])
+      for (const network of [10, 40, 120]) {
+        const r = run({ ...s, motion, network });
+        assert.equal(r.holds.length, 4);
+        // Far more saturated than anything projected: no added delay.
+        assert.deepEqual(
+          r.holds,
+          [0, 0, 0, 0],
+          `${s.name} ${motion} ${network}`,
+        );
+      }
+  // A projected object nearly as red as the laser requires waiting for the
+  // frame the camera was showing, but only until it arrives.
+  const pan = run({ ...scenarios[2], motion: "balanced", network: 40 });
+  assert.equal(pan.missed, 0);
+  assert.ok(Math.max(...pan.holds) <= 40 + 90 + 33, JSON.stringify(pan.holds));
+});
 
 test("Stationary scenes keep identical detections with and without the guard", () => {
   const still = () => [
