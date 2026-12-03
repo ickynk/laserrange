@@ -91,10 +91,13 @@ export class RangeScene {
     this.overhead.bottom = -12;
     this.overhead.updateProjectionMatrix();
   }
-  setScenario(s, roles = {}) {
+  // `seed` picks the per-run sequence of randomly turning targets; host and
+  // projector pass the same run ID so display and scoring agree.
+  setScenario(s, roles = {}, seed = 0) {
     this.clearImpacts();
     this.scenario = s;
     this.roles = roles;
+    this.seed = seed;
     this.physics = s.targets.some(isReactive) ? new ReactiveWorld(s) : null;
     this.physicsTime = 0;
     for (const m of this.meshes) {
@@ -198,7 +201,11 @@ export class RangeScene {
         if (isReactive(t)) syncReactive(m, this.physics);
         else {
           m.position.set(p.x, t.height / 2, p.z);
-          m.rotation.y = targetRotation(t, this.editor ? t.start : physicsTime);
+          m.rotation.y = targetRotation(
+            t,
+            this.editor ? t.start : physicsTime,
+            this.seed,
+          );
         }
         m.visible =
           this.editor || targetActive(t, isReactive(t) ? physicsTime : time);

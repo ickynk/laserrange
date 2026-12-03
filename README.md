@@ -26,6 +26,7 @@ No build step, database, paid service, or native mobile app is needed. Dependenc
 ## Included
 
 - Dedicated operator and projector windows, with source frames and scoring owned by the projector. Operator controls, scenario edits, video playback/seek, calibration commands, and shot review stay on the main screen.
+- Four built-in ranges (Range tab → **Built-in range** → **Load built-in**): Traditional lanes (four bullseyes with scoring rings in a row), Steel challenge (Texas star, dueling tree, poppers and plates scattered at different distances and heights), Shoot / don't shoot (edge-on cardboard that turns at random to its SHOOT front or NO SHOOT back), and a 3-gun course (steel, paper, a no-shoot and barricades over three shooting positions the camera walks between). Loading replaces the current range; edit and save it like any other range.
 - Three.js 3D range with stationary and moving targets, visible armed/unarmed symbols, barriers, and viewpoint translation along an editable path.
 - Overhead drag-and-drop placement, numeric properties, target appearance windows, speed, ordered paths, and randomized armed/unarmed roles per run.
 - Full-volume mannequins, rotating targets, improved vehicles/walls/doorways/drums/ported barricades, and custom target-image upload with drag/zoom cropping onto cardboard.
@@ -106,10 +107,19 @@ Impact strength is a simulation control, not a caliber or measured energy settin
 
 After updating an existing installation, run `npm ci`, restart the server, and refresh both operator and projector pages to load the new physics dependency.
 
+### Built-in ranges
+
+- **Traditional lanes**: four bullseyes 10 m down range with 10/8/6/4 scoring rings. Fixed viewpoint.
+- **Steel challenge**: Texas star, dueling tree, two sliding poppers and seven knockdown plates, some raised on stands. Fixed viewpoint.
+- **Shoot / don't shoot**: three cardboard targets rest edge-on, then turn at random to the SHOOT front (scores a hit) or the NO SHOOT back (scores a no-shoot), and return edge-on. Each target has a different hold time so they turn out of step.
+- **3-gun course**: three shooting positions: plates over a low barricade, steel through a window, then a dueling tree, paper targets and a no-shoot past a wall. The viewpoint walks to each position and holds there. Press **Next segment**, use the projector controls, or say "Moving" to advance. Untick **Pause at camera segment ends** for a continuous walk.
+
+Edge-on cardboard shows a thin edge, which still counts as the target if struck.
+
 ### Steel hit counts and two-sided cardboard
 
 For steel, set **Hits before fall / swing** (1–20, default 1). Each plate has its own counter. Knockdowns, sliding plates, and Texas-star plates stay active until that count is reached; tree paddles swing when the count is reached and start a fresh count for the next swing. Restart resets all counters. For sliding steel, width sets plate diameter and height sets total post height; height must exceed diameter by at least 0.1 m.
 
 For cardboard, open **Cardboard sides and turning**. Choose a blank back, repeat the front image, or upload/crop a separate back image. Both images travel with saved/shared ranges. Set the back scoring role to Same as front, Shoot, or No-shoot to match the image; the app does not identify image content automatically. Scoring zones apply in each face's own left-to-right coordinates, and marks stay attached to the face struck.
 
-Enable **Turn between sides during session**, select 90–180 degrees, and set hold time and turn duration. A 180-degree turn presents the opposite image; a 90-degree turn exposes/hides a face edge-on (use Target rotation to choose the starting orientation). Turns alternate with smooth starts/stops, continue during camera holds, and restart from the initial angle. Historical shot scoring uses the face presented at the captured frame's time. The overhead editor shows the initial orientation.
+Enable **Turn between sides during session**, select 90–180 degrees, and set hold time and turn duration. **Random direction each turn** makes every turn go either way from the starting angle; from edge-on that randomly presents the front or the back. The sequence is new each run, and host scoring and the projector use the same sequence. A 180-degree turn presents the opposite image; a 90-degree turn exposes/hides a face edge-on (use Target rotation to choose the starting orientation). Turns alternate with smooth starts/stops, continue during camera holds, and restart from the initial angle. Historical shot scoring uses the face presented at the captured frame's time. The overhead editor shows the initial orientation.

@@ -33,6 +33,24 @@
         <section id="tab-range">
           <details id="scenarioOptions" open>
             <summary>Scenario &amp; shooter</summary>
+            <div class="row">
+              <label
+                >Built-in range<select id="presetRange">
+                  <option value="traditional">
+                    Traditional lanes · 4 targets
+                  </option>
+                  <option value="steel-challenge">
+                    Steel challenge · star, tree, plates
+                  </option>
+                  <option value="shoot-dont-shoot">
+                    Shoot / don't shoot · turning cardboard
+                  </option>
+                  <option value="three-gun">
+                    3-gun course · moving camera
+                  </option>
+                </select></label
+              ><button id="loadPreset">Load built-in</button>
+            </div>
             <label
               >Scenario name<input
                 id="scenarioName"
@@ -187,6 +205,10 @@
                     sides during session</label
                   >
                   <label
+                    ><input id="turnRandom" type="checkbox" /> Random direction
+                    each turn</label
+                  >
+                  <label
                     >Turn angle · degrees<input
                       id="turnAngle"
                       type="number"
@@ -213,9 +235,11 @@
                   <p class="hint">
                     180° presents the opposite image; 90° turns between facing
                     and edge-on. Target rotation sets the starting angle. Turns
-                    alternate smoothly and continue during camera holds. Choose
-                    the scoring role to match each image; images are not
-                    classified automatically.
+                    alternate smoothly and continue during camera holds. Random
+                    direction turns either way from the starting angle each
+                    time, e.g. from edge-on to the front or back. Choose the
+                    scoring role to match each image; images are not classified
+                    automatically.
                   </p>
                 </details>
                 <div id="reactiveProperties" hidden>

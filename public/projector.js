@@ -305,7 +305,7 @@ async function handle(m) {
       magazine = new Magazine(scenario.session);
       showMagazine($("ammoDisplay"), magazine.state(), true);
       controls.menu = false;
-      range.setScenario(scenario, m.roles);
+      range.setScenario(scenario, m.roles, m.runId ?? m.started);
       started = m.started;
       runId = m.runId;
       demo = m.demo;

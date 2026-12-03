@@ -11,6 +11,7 @@ import { Magazine, showMagazine } from "./core/magazine.js";
 import { SegmentClock } from "./core/segment-clock.js";
 import { openTargetCrop } from "./core/image-crop.js";
 import { installSavedLibrary } from "./core/saved-library.js";
+import { presetScenario } from "./core/range-presets.js";
 import { ShotAudio } from "./core/shot-audio.js";
 import { SessionAudio } from "./core/audio.js";
 import { ProjectionLink } from "./core/projection-link.js";
@@ -222,6 +223,7 @@ function properties() {
     $("removeBackTargetImage").disabled = !t.backImage;
     $("backRole").value = t.backRole ?? "same";
     $("turnEnabled").checked = t.turn?.enabled ?? false;
+    $("turnRandom").checked = t.turn?.random ?? false;
     $("turnAngle").value = t.turn?.angle ?? 180;
     $("turnHold").value = t.turn?.hold ?? 2;
     $("turnDuration").value = t.turn?.duration ?? 0.5;
@@ -586,6 +588,7 @@ for (const key of ["backImageMode", "backRole"])
   $(key).onchange = () => edit(() => (object()[key] = $(key).value));
 for (const [id, key] of [
   ["turnEnabled", "enabled"],
+  ["turnRandom", "random"],
   ["turnAngle", "angle"],
   ["turnHold", "hold"],
   ["turnDuration", "duration"],
@@ -594,7 +597,7 @@ for (const [id, key] of [
     edit(() => {
       object().turn ||= {};
       object().turn[key] =
-        key === "enabled" ? $(id).checked : Number($(id).value);
+        $(id).type === "checkbox" ? $(id).checked : Number($(id).value);
     });
 $("viewToggle").onclick = () => {
   if (running) return notice("End the session to edit.");
@@ -716,6 +719,14 @@ $("load").onclick = () =>
     if (!saved) throw Error("No saved scenario yet.");
     scenario = validateScenario(JSON.parse(saved));
   });
+$("loadPreset").onclick = () => {
+  if (running) return notice("End the session before loading.");
+  edit(() => {
+    scenario = validateScenario(presetScenario($("presetRange").value));
+    selected = scenario.targets[0]?.id ?? null;
+    notice(`Loaded built-in range: ${scenario.name}.`);
+  });
+};
 $("exportScenario").onclick = () => {
   try {
     const blob = new Blob(
@@ -1328,7 +1339,7 @@ function startRun() {
           ? "shoot"
           : "no-shoot"
         : t.kind;
-  range.setScenario(scenario, roles);
+  range.setScenario(scenario, roles, started);
   projectionView();
   if (projection?.connected)
     projection.send({

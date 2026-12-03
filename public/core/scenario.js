@@ -132,6 +132,7 @@ export function validateScenario(s) {
         typeof turn !== "object" ||
         Array.isArray(turn) ||
         typeof (turn.enabled ?? false) !== "boolean" ||
+        typeof (turn.random ?? false) !== "boolean" ||
         !finite(turn.angle ?? 180, 90, 180) ||
         !finite(turn.hold ?? 2, 0.1, 60) ||
         !finite(turn.duration ?? 0.5, 0.1, 10)
@@ -431,9 +432,26 @@ export function compareSessions(sessions) {
   });
 }
 
+// Turn direction for one cycle of a randomly turning target: a hash of the
+// run seed, the target ID and the cycle number, so the host (scoring) and the
+// projector (display) reproduce the same sequence without exchanging it.
+export function turnDirection(seed, id, cycle) {
+  let h = 2166136261 ^ (Math.floor(Math.abs(seed)) % 4294967296);
+  for (const ch of `${id}:${cycle}`) {
+    h ^= ch.charCodeAt(0);
+    h = Math.imul(h, 16777619);
+  }
+  h ^= h >>> 15;
+  h = Math.imul(h, 2246822507);
+  h ^= h >>> 13;
+  return h & 1 ? 1 : -1;
+}
+
 // Alternating held faces with smooth quarter/half turns. Pure time-based pose
 // allows delayed scoring to reconstruct exactly which face was presented.
-export function targetRotation(t, time) {
+// With turn.random, each cycle turns either way from the starting angle
+// (e.g. from edge-on to the front or to the back), chosen per run by `seed`.
+export function targetRotation(t, time, seed = 0) {
   const base = ((t.rotation ?? 0) * Math.PI) / 180;
   if (t.asset !== "cardboard" || !t.turn?.enabled) return base;
   const hold = t.turn.hold ?? 2,
@@ -444,8 +462,13 @@ export function targetRotation(t, time) {
   const returning = phase >= leg;
   const progress = Math.max(0, Math.min(1, ((phase % leg) - hold) / duration));
   const eased = progress * progress * (3 - 2 * progress);
+  const direction = t.turn.random
+    ? turnDirection(seed, t.id, Math.floor(elapsed / (2 * leg)))
+    : 1;
   return (
     base +
-    (((t.turn.angle ?? 180) * Math.PI) / 180) * (returning ? 1 - eased : eased)
+    direction *
+      (((t.turn.angle ?? 180) * Math.PI) / 180) *
+      (returning ? 1 - eased : eased)
   );
 }

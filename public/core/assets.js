@@ -270,8 +270,29 @@ export function barrierModel(b) {
 export function targetModel(t, kind) {
   if (t.asset === "mannequin") return mannequinModel(t, kind);
   if (t.asset === "cardboard" && t.image) return imageBacker(t);
-  const g = new THREE.Group(),
-    canvas = document.createElement("canvas");
+  const map = drawnTexture(t, kind);
+  if (t.asset === "cardboard") {
+    // A drawn back with its own scoring role shows that role's art, so a
+    // turning shoot / no-shoot target is readable from either side.
+    const back =
+      (t.backImageMode ?? "repeat") === "repeat" &&
+      ["shoot", "no-shoot"].includes(t.backRole) &&
+      t.backRole !== kind
+        ? drawnTexture(t, t.backRole)
+        : map;
+    return cardboardBacker(t, map, back);
+  }
+  const g = new THREE.Group();
+  const face = new THREE.Mesh(
+    new THREE.BoxGeometry(t.width, t.height, 0.08),
+    new THREE.MeshStandardMaterial({ map, roughness: 0.92 }),
+  );
+  face.name = "face";
+  g.add(face);
+  return g;
+}
+function drawnTexture(t, kind) {
+  const canvas = document.createElement("canvas");
   canvas.width = 512;
   canvas.height = 768;
   const c = canvas.getContext("2d");
@@ -372,14 +393,7 @@ export function targetModel(t, kind) {
   }
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
-  if (t.asset === "cardboard") return cardboardBacker(t, map);
-  const face = new THREE.Mesh(
-    new THREE.BoxGeometry(t.width, t.height, 0.08),
-    new THREE.MeshStandardMaterial({ map, roughness: 0.92 }),
-  );
-  face.name = "face";
-  g.add(face);
-  return g;
+  return map;
 }
 
 function mannequinModel(t, kind) {
@@ -486,7 +500,7 @@ function imageTexture(source, zones) {
   image.src = source;
   return map;
 }
-function cardboardBacker(t, frontMap) {
+function cardboardBacker(t, frontMap, repeatMap = frontMap) {
   const g = new THREE.Group(),
     thickness = t.image ? 0.06 : 0.08;
   const backing = new THREE.Mesh(
@@ -498,7 +512,7 @@ function cardboardBacker(t, frontMap) {
   const mode = t.backImageMode ?? (t.image ? "blank" : "repeat");
   const backMap =
     mode === "repeat"
-      ? frontMap
+      ? repeatMap
       : mode === "separate" && t.backImage
         ? imageTexture(t.backImage, t.zones)
         : null;
