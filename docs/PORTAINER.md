@@ -4,6 +4,47 @@ This setup runs on a Docker Standalone environment managed by Portainer. It uses
 
 The ASUS router continues updating the DDNS hostname. Caddy obtains and renews its own Let's Encrypt certificate for that hostname using **TLS-ALPN-01 on public TCP 443**. There is no certificate export/synchronization with the router. The router certificate remains separate. Do not forward port 80 to CasaOS to obtain a certificate for the range.
 
+## Option A: Portainer web interface only (no command line)
+
+Use this when you only have the Portainer web GUI. Portainer downloads the repository from GitHub and builds both images on the Docker host using `compose.portainer-git.yaml`. Router setup (section 2 below) is the same.
+
+### A1. Create a read-only GitHub token
+
+The repository is private, so Portainer needs a token to download it.
+
+1. On GitHub, open **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
+2. Name it `portainer-laserrange` and choose an expiration.
+3. Under **Repository access**, choose **Only select repositories** and pick `ickynk/laserrange`.
+4. Under **Permissions → Repository permissions**, set **Contents** to **Read-only**. Leave everything else at No access.
+5. Generate it and copy the token. It is shown only once. Paste it only into Portainer's password field, never into the stack YAML or a URL.
+
+### A2. Replace a Web editor stack (skip if this is the first deployment)
+
+A Web editor stack cannot be switched to a repository stack, so the old one is removed first. Its volumes (saved ranges, operator key and certificate) stay on the host and are reused when the new stack has the **same name**.
+
+1. **Stacks → laserrange**: note the `RANGE_DOMAIN` value under Environment variables.
+2. Select the stack in the **Stacks** list and click **Remove**. Do not delete anything under **Volumes**.
+
+### A3. Deploy from the repository
+
+1. **Stacks → Add stack**. Name: `laserrange` (exactly, to reuse the existing volumes).
+2. Build method: **Repository**.
+3. Repository URL: `https://github.com/ickynk/laserrange`
+4. Repository reference: the branch to deploy, e.g. `refs/heads/main` (or `refs/heads/<branch>` to deploy a branch before it is merged).
+5. Compose path: `compose.portainer-git.yaml`
+6. Turn on **Authentication**. Username: your GitHub username. Personal Access Token: the token from A1.
+7. Leave **GitOps updates** off unless you want Portainer to redeploy automatically when the branch changes.
+8. **Environment variables → Add**: `RANGE_DOMAIN` = your DDNS hostname, e.g. `yourname.asuscomm.com` (no `https://`, port or path).
+9. Click **Deploy the stack**. The first build takes a few minutes. When it finishes, both containers should show **running**, and the range container **healthy**.
+
+Then continue with section 4 (operator link and phone pairing) and section 5 (checks).
+
+### Updating with the web interface
+
+Open **Stacks → laserrange** and click **Pull and redeploy**. Portainer fetches the latest commit of the configured reference and rebuilds both images (`pull_policy: build`); volumes are kept. To switch branches, change the repository reference in the same screen first. Refresh the operator and projector pages afterwards.
+
+## Option B: build on the Docker host's command line
+
 ## 1. Build the two images on the Docker host
 
 Open a terminal/SSH session on the same machine as the Portainer Docker environment. Clone the repository, or pull its latest main branch in your existing checkout:

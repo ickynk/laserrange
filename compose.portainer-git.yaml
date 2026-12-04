@@ -1,0 +1,41 @@
+# Portainer "Repository" stack: Portainer clones this repository and builds
+# both images itself, so no command-line access to the Docker host is needed.
+# Same services, ports and volumes as compose.portainer.yaml (TCP 443 only;
+# CasaOS keeps host port 80). Name the stack "laserrange" to keep existing
+# saved ranges, operator key and certificate volumes.
+services:
+  range:
+    build:
+      context: .
+    image: laserrange:local
+    # Rebuild from the cloned code on every deploy / "Pull and redeploy".
+    pull_policy: build
+    restart: unless-stopped
+    environment:
+      PUBLIC_ORIGIN: https://${RANGE_DOMAIN:?Set RANGE_DOMAIN in Portainer}
+      REQUIRE_PHONE_TOKEN: "true"
+    volumes:
+      - range-data:/app/data
+    security_opt:
+      - no-new-privileges:true
+  gateway:
+    build:
+      context: ./deploy
+      dockerfile: Dockerfile.gateway
+    image: laserrange-gateway:local
+    pull_policy: build
+    restart: unless-stopped
+    environment:
+      RANGE_DOMAIN: ${RANGE_DOMAIN:?Set RANGE_DOMAIN in Portainer}
+    ports:
+      - "443:443/tcp"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      range:
+        condition: service_healthy
+volumes:
+  range-data:
+  caddy-data:
+  caddy-config:
