@@ -33,6 +33,21 @@ const send = (ws, obj) => {
   )
     ws.send(JSON.stringify(obj));
 };
+// Behind the bundled gateway every connection arrives from the gateway, so a
+// per-address limit would be shared by all visitors. With trustProxy, use the
+// address the gateway appended last to X-Forwarded-For (Caddy replaces any
+// client-supplied value), so each visitor is limited separately. Enable only
+// when the backend is reachable solely through that proxy.
+export function clientAddress(req, trustProxy) {
+  const direct = req.socket.remoteAddress;
+  if (!trustProxy) return direct;
+  const forwarded = String(req.headers["x-forwarded-for"] || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .at(-1);
+  return forwarded && forwarded.length <= 64 ? forwarded : direct;
+}
 const mime = {
   ".html": "text/html",
   ".js": "text/javascript",
@@ -46,6 +61,7 @@ export function createRangeServer({
   tls,
   publicOrigin,
   requirePhoneToken = false,
+  trustProxy = false,
   dataDir = resolve(root, "data"),
 } = {}) {
   publicOrigin = normalizeOrigin(publicOrigin);
@@ -242,7 +258,11 @@ export function createRangeServer({
         if (m.role === "host")
           session = [...sessions.values()].find((s) => equal(m.token, s.token));
         else {
-          const ip = req.socket.remoteAddress;
+          const ip = clientAddress(req, trustProxy);
+          // Bound memory if many addresses fail: drop expired entries.
+          if (failed.size > 5000)
+            for (const [key, value] of failed)
+              if (Date.now() > value.until) failed.delete(key);
           const f = failed.get(ip) || { count: 0, until: Date.now() + 60000 };
           if (Date.now() > f.until) {
             f.count = 0;

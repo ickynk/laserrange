@@ -39,6 +39,8 @@ test("Deployment configuration normalizes origins, applies environment overrides
   assert.equal(c.port, 9001);
   assert.equal(c.bind, "127.0.0.1");
   assert.equal(c.requirePhoneToken, true);
+  assert.equal(c.trustProxy, false);
+  assert.equal(loadDeployment(root, { TRUST_PROXY: "true" }).trustProxy, true);
   assert.equal(operatorLink(c, "key"), "https://range.example.com/#host=key");
   assert.equal(
     normalizeOrigin("https://range.example.com:443/"),
@@ -58,6 +60,7 @@ test("Deployment configuration normalizes origins, applies environment overrides
     { PORT: "65536" },
     { TLS_KEY: "key.pem" },
     { REQUIRE_PHONE_TOKEN: "maybe" },
+    { TRUST_PROXY: "yes" },
     { ADMIN_TOKEN: "short" },
   ])
     assert.throws(() => loadDeployment(root, env));
@@ -302,4 +305,38 @@ test("CLI startup and operator-link retrieval reuse the same key and keep privat
   closed = once(second.child, "exit");
   second.child.kill("SIGTERM");
   await closed;
+});
+test("Behind a trusted gateway, failed pairing attempts lock out only the visitor who made them", async (t) => {
+  for (const trustProxy of [true, false]) {
+    const { server, wss } = createRangeServer({
+      adminToken: "proxy-test",
+      publicOrigin: "https://range.example.com/",
+      requirePhoneToken: true,
+      trustProxy,
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => {
+      for (const ws of wss.clients) ws.terminate();
+      server.close();
+    });
+    const wsURL = `ws://127.0.0.1:${server.address().port}`;
+    const attempt = async (visitor) => {
+      const ws = new WebSocket(wsURL, {
+        origin: "https://range.example.com",
+        // A client-supplied value precedes the address the gateway appends.
+        headers: { "X-Forwarded-For": `203.0.113.250, ${visitor}` },
+      });
+      await once(ws, "open");
+      const closed = once(ws, "close");
+      ws.send(JSON.stringify({ type: "join", role: "phone", phoneToken: "x" }));
+      const [code, reason] = await closed;
+      return { code, reason: String(reason) };
+    };
+    for (let i = 0; i < 8; i++) await attempt("198.51.100.1");
+    assert.match((await attempt("198.51.100.1")).reason, /Too many/);
+    const other = await attempt("198.51.100.2");
+    if (trustProxy) assert.match(other.reason, /Invalid pairing key/);
+    else assert.match(other.reason, /Too many/); // shared without the gateway
+  }
 });

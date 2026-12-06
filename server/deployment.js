@@ -73,6 +73,9 @@ export function loadDeployment(root, env = process.env) {
     throw Error("REQUIRE_PHONE_TOKEN must be true or false.");
   if (pairing === "true" && !publicOrigin?.startsWith("https://"))
     throw Error("Key-required deployment needs an HTTPS PUBLIC_ORIGIN.");
+  const trustProxy = String(get("TRUST_PROXY", "false"));
+  if (!["true", "false"].includes(trustProxy))
+    throw Error("TRUST_PROXY must be true or false.");
   const adminToken = get("ADMIN_TOKEN", "");
   if (adminToken && !/^[A-Za-z0-9_-]{32,128}$/.test(adminToken))
     throw Error(
@@ -85,6 +88,7 @@ export function loadDeployment(root, env = process.env) {
     tls,
     adminToken,
     requirePhoneToken: pairing === "true",
+    trustProxy: trustProxy === "true",
     dataDir: resolve(root, get("RANGE_DATA_DIR", "data")),
   };
 }

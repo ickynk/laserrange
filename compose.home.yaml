@@ -6,6 +6,8 @@ services:
     environment:
       PUBLIC_ORIGIN: https://${RANGE_DOMAIN:?Set RANGE_DOMAIN to your public DNS name}
       REQUIRE_PHONE_TOKEN: "true"
+      # Only the gateway reaches this service; limit pairing per visitor.
+      TRUST_PROXY: "true"
     volumes:
       - range-data:/app/data
     security_opt:
