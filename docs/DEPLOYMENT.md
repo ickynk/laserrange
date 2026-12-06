@@ -111,6 +111,7 @@ Environment variables override `range.config.json`. `RANGE_CONFIG` selects anoth
 | `TLS_CERT`, `TLS_KEY` | Both required for direct TLS; omitted behind an HTTPS gateway |
 | `RANGE_DATA_DIR` | Writable server data folder; `data`, or `/app/data` in Docker |
 | `REQUIRE_PHONE_TOKEN` | `true` for key-only phone pairing, `false` for optional manual code |
+| `TRUST_PROXY` | `true` only when the backend is reachable solely through the HTTPS gateway; failed-pairing limits then apply per visitor using the gateway's `X-Forwarded-For`. Default `false` |
 | `ADMIN_TOKEN` | Optional externally managed operator key; otherwise persisted in data folder |
 
 Container presets use HTTP internally on port 8443 and HTTPS at the gateway. Do not override the internal port/TLS settings without also updating the proxy, port mapping and container health check.
