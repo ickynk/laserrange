@@ -839,3 +839,44 @@ summary {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+
+/* One-tap phone setup */
+#setup #setupStart {
+  width: 100%;
+  min-height: 56px;
+  font-size: 1.15rem;
+}
+#setupSteps {
+  display: flex;
+  gap: 6px;
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+}
+#setupSteps li {
+  flex: 1;
+  padding: 6px 2px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 0.8rem;
+  text-align: center;
+}
+#setupSteps li.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+#setupSteps li.done {
+  border-color: var(--teal);
+  color: var(--teal);
+}
+#setupSteps li.done::before {
+  content: "✓ ";
+}
+#setupSteps li.failed {
+  border-color: #e8836f;
+  color: #e8836f;
+}
+#manualSetup > summary {
+  margin-top: 12px;
+}

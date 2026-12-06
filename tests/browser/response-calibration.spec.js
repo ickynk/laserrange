@@ -120,17 +120,20 @@ for (const separate of [false, true])
         }, 20);
       });
       await phone.goto(`${origin}/phone#code=${code}`);
-      await phone.locator("#connect").click();
-      await expect(phone.locator("#phoneNotice")).toContainText("Connected");
       await phone.evaluate(
         (enabled) => (window.exposureMock = enabled),
         separate,
       );
-      await phone.locator("#startCamera").click();
-      await expect(phone.locator("#phoneNotice")).toContainText(
-        "Camera running",
-      );
-      await phone.locator("#showPattern").click();
+      await phone.evaluate(() => (window.streakPulses = true));
+      const pulse = async (gap = 650) => {
+        await phone.evaluate(() => (window.testPulse = true));
+        await phone.waitForTimeout(400);
+        await phone.evaluate(() => (window.testPulse = false));
+        await phone.waitForTimeout(gap);
+      };
+      // One tap: connect, camera, automatic alignment and guided calibration.
+      await phone.locator("#setupStart").click();
+      await expect(phone.locator("#setupStart")).toBeDisabled();
       await expect(
         (projector || page).locator(separate ? "#pattern" : "#calibration"),
       ).toBeVisible();
@@ -138,23 +141,25 @@ for (const separate of [false, true])
         "Automatically aligned",
       );
       await expect(phone.locator("#cornerStatus")).toContainText("aligned");
-      await phone.evaluate(() => (window.streakPulses = true));
-      await phone.locator("#responseStart").click();
+      // A stray tap on the preview cannot discard the alignment.
+      await phone.locator("#alignmentViewport").click();
+      await expect(phone.locator("#alignmentStatus")).toContainText(
+        "Preview locked",
+      );
+      await expect(phone.locator("#cornerStatus")).toContainText("aligned");
       if (!separate) {
+        // Too few pulses: after a pause the background retries by itself with a
+        // lower threshold. No confirmation tap exists any more.
         await expect(phone.locator("#responseStatus")).toContainText(
           "dark: fire exactly 3",
           { timeout: 30000 },
         );
-        await phone.evaluate(() => (window.testPulse = true));
-        await phone.waitForTimeout(400);
-        await phone.evaluate(() => (window.testPulse = false));
-        await phone.waitForTimeout(650);
-        await phone.locator("#responseConfirm").click();
+        await pulse();
         await expect(phone.locator("#responseStatus")).toContainText(
           "retained",
+          { timeout: 15000 },
         );
         await expect(phone.locator("#arm")).toBeDisabled();
-        await phone.locator("#responseConfirm").click();
       }
       for (const background of ["dark", "gray", "bright"]) {
         await expect(phone.locator("#responseStatus")).toContainText(
@@ -162,40 +167,38 @@ for (const separate of [false, true])
           { timeout: 30000 },
         );
         if (!separate && background === "gray") {
-          for (let i = 0; i < 4; i++) {
-            await phone.evaluate(() => (window.testPulse = true));
-            await phone.waitForTimeout(400);
-            await phone.evaluate(() => (window.testPulse = false));
-            await phone.waitForTimeout(250);
-          }
+          // A fourth detection restarts this background automatically.
+          for (let i = 0; i < 4; i++) await pulse(250);
           await expect(phone.locator("#responseStatus")).toContainText(
             "gray retained",
           );
-          await expect(phone.locator("#responseConfirm")).toHaveText(
-            "Retry this background",
-          );
           await expect(phone.locator("#arm")).toBeDisabled();
-          await phone.locator("#responseConfirm").click();
           await expect(phone.locator("#responseStatus")).toContainText(
             "gray: fire exactly 3",
+            { timeout: 10000 },
           );
         }
-        for (let i = 0; i < 3; i++) {
-          await phone.evaluate(() => (window.testPulse = true));
-          await phone.waitForTimeout(400);
-          await phone.evaluate(() => (window.testPulse = false));
-          await phone.waitForTimeout(650);
-        }
+        for (let i = 0; i < 3; i++) await pulse(i < 2 ? 650 : 300);
         await expect(phone.locator("#responseStatus")).toContainText(
           "detected 3/3",
         );
-        await phone.locator("#responseConfirm").click();
+        if (!separate && background === "dark") {
+          // A detection within 2 seconds of the third pulse is not accepted.
+          await pulse(0);
+          await expect(phone.locator("#responseStatus")).toContainText(
+            "Unexpected detection within 2 seconds",
+          );
+          await expect(phone.locator("#responseStatus")).toContainText(
+            "dark: fire exactly 3",
+            { timeout: 10000 },
+          );
+          for (let i = 0; i < 3; i++) await pulse(i < 2 ? 650 : 0);
+        }
       }
       await expect(phone.locator("#responseStatus")).toContainText(
         "Calibration complete",
         { timeout: 8000 },
       );
-      await expect(phone.locator("#arm")).toBeEnabled();
       if (separate) {
         const state = await phone.evaluate(() => ({
           settings: window.exposureState,
@@ -215,10 +218,15 @@ for (const separate of [false, true])
           "Automatic exposure unavailable",
         );
       }
-      await phone.locator("#arm").click();
-      await expect(page.locator("#connection")).toHaveText("Camera calibrated");
-      await phone.locator("#hidePattern").click();
+      // Armed and back on the range without touching the phone.
       await expect(phone.locator("#arm")).toHaveText("Detection armed");
+      await expect(page.locator("#connection")).toHaveText("Camera calibrated");
+      await expect(
+        (projector || page).locator(separate ? "#pattern" : "#calibration"),
+      ).toBeHidden();
+      await expect(phone.locator("#setupStart")).toHaveText("Run setup again");
+      await expect(phone.locator('[data-stage="armed"]')).toHaveClass("done");
+      await phone.locator("#manualSetup").evaluate((d) => (d.open = true));
       await phone.locator("#responseStart").click();
       await phone.locator("#responseCancel").click();
       await expect(phone.locator("#responseStatus")).toContainText("Cancelled");

@@ -98,7 +98,7 @@ In Portainer, open **Containers → the laserrange range container → Console**
 node scripts/host-link.js
 ```
 
-Open the complete printed `https://yourname.asuscomm.com/#host=…` link on the projector/operator computer. Open **Camera**, scan the QR with the phone, tap **Connect** and enable its camera. The QR automatically uses the public hostname and includes a phone-only key. Manual six-digit-only pairing is intentionally disabled on this deployment.
+Open the complete printed `https://yourname.asuscomm.com/#host=…` link on the projector/operator computer. Open **Camera** and scan the QR with the phone; it connects by itself. Tap **Start setup** and follow the beeps. The QR automatically uses the public hostname and includes a phone-only key. Manual six-digit-only pairing is intentionally disabled on this deployment.
 
 Use the HTTPS hostname even at home; an IP address will not match its public certificate or the configured WebSocket origin. Enter the `https://` prefix explicitly: no port-80 HTTP redirect is provided. No phone-installed CA is needed when the public certificate is valid and trusted by the phone.
 

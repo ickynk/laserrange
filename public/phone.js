@@ -73,6 +73,7 @@ let channel,
   autoStable = 0,
   patternActive = false,
   autoRequested = false,
+  pendingPattern = null,
   patternTimer;
 let alignmentQuality = null;
 let videoBrightnessFloor = 0;
@@ -139,8 +140,7 @@ $("code").value = pairParams.get("code") || "";
 $("code").oninput = () => {
   phonePairKey = undefined;
 };
-if (phonePairKey)
-  notify("Secure phone link loaded. Tap Connect, then enable the camera.");
+if (phonePairKey) notify("Secure phone link loaded. Connecting…");
 history.replaceState(null, "", location.pathname);
 function ready(value) {
   armed = value;
@@ -208,7 +208,8 @@ $("connect").onclick = () => {
           "Host reconnecting. Alignment retained; hold fire.",
         );
       if (m.reconnected && mapping && baselineDone) restoreConnection();
-      else notify("Connected. Enable camera and align the projected frame.");
+      else if (setup) continueSetup();
+      else notify("Connected. Tap Start setup.");
     })
     .on("reconnecting", () => {
       voice.stop("Connection lost. Enable voice again after reconnecting.");
@@ -221,7 +222,8 @@ $("connect").onclick = () => {
     })
     .on("host-online", () => {
       connected = true;
-      if (!mapping || !baselineDone)
+      if (setup?.stage === "connect") continueSetup();
+      else if (!mapping || !baselineDone)
         notify(
           "Host connection restored. Complete camera setup before arming detection.",
         );
@@ -269,6 +271,13 @@ $("connect").onclick = () => {
       }
     })
     .on("pattern", (m) => {
+      // A state report sent before the host saw our request (e.g. on joining)
+      // must not cancel the pending request; the host's answer follows.
+      if (pendingPattern !== null && (m.active === true) !== pendingPattern) {
+        patternActive = m.active === true;
+        return;
+      }
+      pendingPattern = null;
       clearTimeout(patternTimer);
       if (responseRun && responseRun.phase !== "wait")
         cancelResponse(
@@ -299,6 +308,7 @@ $("connect").onclick = () => {
     .on("closed", (m) => {
       voice.stop("Connection closed. Reconnect before enabling voice.");
       connected = false;
+      failSetup(typeof m === "string" ? m : "Connection closed.");
       invalidate(m);
     })
     .on("host-offline", () => {
@@ -553,6 +563,7 @@ function placeCorner(point) {
   if (manualPoints.length === 4) {
     try {
       applyCalibration(manualCalibration(manualPoints).transform);
+      manualAlign = false;
     } catch (error) {
       mapping = null;
       calibrationTransform = null;
@@ -568,8 +579,15 @@ function placeCorner(point) {
     ? "Manually aligned using crosshair centers. Verify all four overlay circles coincide with crosshairs before baseline."
     : `Tap the exact CENTER of crosshair ${manualPoints.length + 1}. Do not tap the frame edges or code corners.`;
 }
+// Taps on the preview only place corners in explicit manual alignment, so a
+// stray touch (or scroll) can never discard a working alignment.
+let manualAlign = false;
 const alignment = alignmentView($("alignmentViewport"), $("alignmentImage"), {
-  onPoint: placeCorner,
+  onPoint: (point) => {
+    if (manualAlign) return placeCorner(point);
+    $("alignmentStatus").textContent =
+      "Preview locked: taps do not change alignment. To place corners by hand, use Reset anchors under Manual setup.";
+  },
   onZoom: (scale) => ($("zoomLevel").textContent = `${scale.toFixed(1)}×`),
 });
 $("zoomIn").onclick = () => alignment.zoom(1.4);
@@ -578,12 +596,14 @@ $("fitImage").onclick = () => alignment.fit();
 $("panImage").onchange = () => alignment.setPan($("panImage").checked);
 $("resetCorners").onclick = () => {
   autoRequested = false;
+  manualAlign = true;
   invalidate("Tap the centers of numbered crosshairs 1 → 2 → 3 → 4.");
   $("alignmentStatus").textContent =
     "Manual alignment: tap crosshair CENTERS 1 → 2 → 3 → 4. Do not tap the outer frame or code corners. Zoom and pan as needed.";
 };
 $("undoCorner").onclick = () => {
   const remaining = manualPoints.slice(0, -1);
+  manualAlign = true;
   autoRequested = false;
   invalidate();
   manualPoints = remaining;
@@ -607,15 +627,18 @@ function requestPattern(active) {
   if (!connected) return notify("Connect to the host first.");
   autoRequested = active;
   autoUntil = 0;
+  pendingPattern = active;
   channel.send({ type: "calibration-request", active });
   $("alignmentStatus").textContent = active
     ? "Requesting calibration screen…"
     : "Returning projector to range…";
   clearTimeout(patternTimer);
   patternTimer = setTimeout(() => {
+    pendingPattern = null;
     autoRequested = false;
     $("alignmentStatus").textContent =
       "No response from the host. Check the operator connection and try again.";
+    if (active) failSetup("no response from the operator page.");
   }, 5000);
 }
 $("showPattern").onclick = () => requestPattern(true);
@@ -629,6 +652,9 @@ function tryAuto(time) {
     autoUntil = 0;
     $("alignmentStatus").textContent =
       `Automatic alignment could not find a stable pattern. ${autoFailure} Retry, or use Reset anchors and tap crosshair centers 1–4.`;
+    failSetup(
+      "automatic alignment could not find the pattern. Check that all five codes are in view, then retry, or align manually under Manual setup and tap Retry setup.",
+    );
     return;
   }
   captureCtx.drawImage($("camera"), 0, 0, capture.width, capture.height);
@@ -656,6 +682,12 @@ function tryAuto(time) {
         checkError: result.checkError,
       };
       autoUntil = 0;
+      manualAlign = false;
+      if (setup?.stage === "align") {
+        setup.aligned = true;
+        // Let exposure settle on the pattern before metering.
+        setTimeout(continueSetup, 1000);
+      }
       $("alignmentStatus").textContent =
         `Automatically aligned: 5/5 codes; fit ${result.rms.toFixed(1)} px, independent center check ${result.checkError.toFixed(1)} px (camera pixels). Verify numbered overlay circles match the crosshairs, then capture baseline.`;
     }
@@ -743,6 +775,147 @@ $("disarm").onclick = () => {
   notify("Detection disarmed.");
 };
 
+// Audible cues let the shooter run calibration from the firing line without
+// looking at (or touching) the phone. Unlocked by the Start setup tap.
+let soundContext = null;
+function unlockSound() {
+  try {
+    soundContext ||= new AudioContext();
+    soundContext.resume?.();
+  } catch {}
+}
+const cues = {
+  go: [
+    [880, 0.09],
+    [1320, 0.12],
+  ], // fire three pulses now
+  pulse: [[1250, 0.06]], // one pulse counted
+  pass: [
+    [990, 0.08],
+    [1320, 0.12],
+  ], // background passed
+  retry: [[330, 0.3]], // background restarts; hold fire
+  done: [
+    [660, 0.1],
+    [880, 0.1],
+    [1320, 0.22],
+  ], // armed
+  fail: [
+    [300, 0.25],
+    [220, 0.35],
+  ],
+};
+function sound(cue) {
+  navigator.vibrate?.(cue === "retry" || cue === "fail" ? [200, 100, 200] : 40);
+  const c = soundContext;
+  if (!c || c.state !== "running") return;
+  let t = c.currentTime + 0.01;
+  for (const [frequency, duration] of cues[cue]) {
+    const osc = c.createOscillator(),
+      gain = c.createGain();
+    osc.frequency.value = frequency;
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(0.25, t + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+    osc.connect(gain).connect(c.destination);
+    osc.start(t);
+    osc.stop(t + duration + 0.02);
+    t += duration + 0.05;
+  }
+}
+
+// One-tap setup: connect, start the camera, auto-align, run guided
+// calibration (which advances itself), arm and return the projector to the
+// range. Each tap of Start setup resumes from the first incomplete step.
+let setup = null;
+const setupStages = ["connect", "camera", "align", "calibrate", "armed"];
+function showSetup(stage, failed = false) {
+  const current = setupStages.indexOf(stage);
+  for (const [i, name] of setupStages.entries()) {
+    const item = document.querySelector(`#setupSteps [data-stage="${name}"]`);
+    item.className =
+      i < current || (name === "armed" && stage === "armed")
+        ? "done"
+        : i === current
+          ? failed
+            ? "failed"
+            : "active"
+          : "";
+  }
+  $("setupStart").textContent =
+    stage === "armed"
+      ? "Run setup again"
+      : failed
+        ? "Retry setup"
+        : "Start setup";
+  $("setupStart").disabled = !!setup;
+  $("setupCancel").hidden = !setup;
+}
+function continueSetup() {
+  if (!setup) return;
+  if (!connected) {
+    setup.stage = "connect";
+    showSetup("connect");
+    $("connect").click();
+    return; // resumes from the joined / host-online handlers
+  }
+  if (!stream) {
+    setup.stage = "camera";
+    showSetup("camera");
+    startCamera().then(() =>
+      stream
+        ? continueSetup()
+        : failSetup("Camera unavailable. Allow camera access, then retry."),
+    );
+    return;
+  }
+  if (!setup.aligned && !(mapping && alignmentQuality?.method === "manual")) {
+    setup.stage = "align";
+    showSetup("align");
+    if (patternActive) beginAuto();
+    else requestPattern(true);
+    return; // resumes when automatic alignment succeeds
+  }
+  setup.stage = "calibrate";
+  showSetup("calibrate");
+  if (!startResponse()) failSetup("Guided calibration could not start.");
+}
+function failSetup(message) {
+  if (!setup) return;
+  const stage = setup.stage;
+  setup = null;
+  sound("fail");
+  showSetup(stage, true);
+  notify(`Setup stopped: ${message}`);
+}
+function finishSetup() {
+  if (!setup) return;
+  setup = null;
+  showSetup("armed");
+  requestPattern(false);
+}
+$("setupCancel").onclick = () => {
+  if (!setup) return;
+  if (responseRun) cancelResponse("Setup cancelled. Alignment retained.");
+  else failSetup("cancelled.");
+};
+$("setupStart").onclick = () => {
+  unlockSound();
+  setup = { stage: "connect", aligned: false };
+  notify("Setup running. Leave the phone in place; listen for the beeps.");
+  continueSetup();
+};
+
+function beginPulses(r, time) {
+  r.phase = "pulses";
+  r.until = time + 120000;
+  r.lastHit = time;
+  sound("go");
+  responseMessage(
+    `${r.step}: fire exactly 3 separate pulses near the crosshair. Detected 0/3. Continues 2 seconds after the third. Threshold ${detector.threshold}.`,
+  );
+}
+
 // Guided response calibration never changes geometric alignment or shooter zero.
 let responseRun = null;
 const responseOrder = ["chart-high", "dark", "gray", "bright"];
@@ -758,9 +931,11 @@ function cancelResponse(message) {
     id: crypto.randomUUID(),
   });
   $("responseCancel").hidden = true;
-  $("responseConfirm").hidden = true;
   clearInterval(responseWatch);
-  if (message) responseMessage(message);
+  if (message) {
+    responseMessage(message);
+    failSetup(message);
+  }
 }
 let responseWatch;
 function responseStep(index) {
@@ -773,8 +948,8 @@ function responseStep(index) {
     frames: [],
     hits: 0,
     peaks: [],
+    retries: 0,
   });
-  $("responseConfirm").hidden = true;
   responseMessage(
     `Step ${index + 1}/${responseOrder.length}: ${responseRun.step}. Hold fire while the display and exposure settle.`,
   );
@@ -784,7 +959,7 @@ function responseStep(index) {
     id: responseRun.id,
   });
 }
-$("responseStart").onclick = () => {
+function startResponse() {
   if (
     !connected ||
     !mapping ||
@@ -792,10 +967,12 @@ $("responseStart").onclick = () => {
     document.hidden ||
     voiceRunId ||
     cameraControls.busy
-  )
-    return notify(
+  ) {
+    notify(
       "Connect and align the running camera; end the session before guided calibration.",
     );
+    return false;
+  }
   invalidate(null, { keepCorners: true });
   manualThreshold = null;
   responseRun = {
@@ -818,49 +995,41 @@ $("responseStart").onclick = () => {
         "Calibration timed out or camera stopped. Alignment retained; retry with a live projector and camera.",
       );
   }, 500);
+  return true;
+}
+$("responseStart").onclick = () => {
+  unlockSound();
+  startResponse();
 };
 $("responseCancel").onclick = () =>
   cancelResponse("Cancelled. Alignment retained; detection remains disarmed.");
-$("responseConfirm").onclick = () => {
-  const r = responseRun;
-  if (r?.phase === "retry") {
-    detector.reset();
-    detector.threshold = r.threshold;
-    r.hits = 0;
-    r.peaks = [];
-    r.phase = "retry-settle";
-    r.until = performance.now() + 1500;
-    $("responseConfirm").hidden = true;
-    responseMessage(
-      "Hold fire while this background settles, then repeat three pulses.",
+// Wrong pulse counts retry the same background automatically: too many
+// detections raise the threshold, too few lower it (never below measured
+// noise). No phone interaction is needed.
+const RESPONSE_QUIET = 2000, // hold after the third pulse before advancing
+  RESPONSE_PARTIAL = 8000, // idle time after a partial count before retrying
+  RESPONSE_RETRIES = 4;
+function retryResponse(r, increase, reason) {
+  if (++r.retries > RESPONSE_RETRIES) {
+    cancelResponse(
+      `${reason} The ${r.step} background still failed after ${RESPONSE_RETRIES} automatic retries. Check laser aim, exposure and lighting, then run setup again.`,
     );
     return;
   }
-  if (!r || r.phase !== "pulses") return;
-  if (r.hits !== 3) {
-    retryResponse(r, r.hits > 3, `Expected 3 pulses, detected ${r.hits}.`);
-    return;
-  }
-  r.phase = "quiet";
-  r.until = performance.now() + 3500;
-  r.quietAt = performance.now() + 700;
-  $("responseConfirm").hidden = true;
-  responseMessage(
-    "Three pulses counted. Hold fire for the no-fire validation.",
-  );
-};
-function retryResponse(r, increase, reason) {
   const old = r.threshold;
   const floor = responseThreshold(r.measurements.slice(0, 1));
   r.threshold = increase
     ? Math.min(180, old + Math.max(3, Math.ceil(old * 0.15)))
     : Math.max(floor, old - Math.max(2, Math.ceil(old * 0.1)));
-  r.phase = "retry";
-  r.until = performance.now() + 90000;
-  $("responseConfirm").hidden = false;
-  $("responseConfirm").textContent = "Retry this background";
+  detector.reset();
+  detector.threshold = r.threshold;
+  r.hits = 0;
+  r.peaks = [];
+  r.phase = "retry-settle";
+  r.until = performance.now() + 2500;
+  sound("retry");
   responseMessage(
-    `${reason} ${r.step} retained. Threshold ${old} → ${r.threshold}. Select Retry this background when ready. If counts stay wrong, check exposure and laser visibility.`,
+    `${reason} ${r.step} retained. Threshold ${old} → ${r.threshold}. Hold fire; this background restarts automatically.`,
   );
 }
 function tuneResponseExposure(r, meter, time) {
@@ -926,18 +1095,11 @@ function tuneResponseExposure(r, meter, time) {
 
 function processResponse(frame, time) {
   const r = responseRun;
-  if (r.phase === "wait" || r.phase === "exposure" || r.phase === "retry")
-    return;
+  if (r.phase === "wait" || r.phase === "exposure") return;
   if (r.phase === "retry-settle") {
     if (time < r.until) return;
     detector.previous = new Uint8ClampedArray(frame);
-    r.phase = "pulses";
-    r.until = time + 90000;
-    $("responseConfirm").hidden = false;
-    $("responseConfirm").textContent = "I fired exactly 3 pulses";
-    responseMessage(
-      `${r.step}: fire exactly 3 separate pulses, then confirm. Detected 0/3. Threshold ${r.threshold}.`,
-    );
+    beginPulses(r, time);
     return;
   }
   if (r.phase === "settle") {
@@ -988,13 +1150,7 @@ function processResponse(frame, time) {
       detector.threshold = r.threshold;
       detector.reset();
       detector.previous = new Uint8ClampedArray(frame);
-      r.phase = "pulses";
-      r.until = time + 90000;
-      responseMessage(
-        `${r.step}: fire exactly 3 separate pulses near the crosshair, then confirm. Detected 0/3. Threshold ${detector.threshold}.`,
-      );
-      $("responseConfirm").hidden = false;
-      $("responseConfirm").textContent = "I fired exactly 3 pulses";
+      beginPulses(r, time);
     } catch (e) {
       cancelResponse(
         e.message + " Alignment retained; retry guided calibration.",
@@ -1004,25 +1160,45 @@ function processResponse(frame, time) {
   }
   const hits = detector.detect(frame, null, time, { temporalOnly: true });
   if (r.phase === "pulses") {
-    r.hits += hits.length;
-    r.peaks.push(...hits.map((hit) => hit.peakBrightness));
+    if (hits.length) {
+      r.hits += hits.length;
+      r.lastHit = time;
+      r.peaks.push(...hits.map((hit) => hit.peakBrightness));
+      sound("pulse");
+    }
     if (r.hits > 3) {
       retryResponse(r, true, `Expected 3 pulses, detected ${r.hits}.`);
       return;
     }
+    if (r.hits === 3) {
+      // Advance on its own once nothing else registers for two seconds.
+      r.phase = "quiet";
+      r.until = time + RESPONSE_QUIET;
+      responseMessage(
+        `${r.step}: detected 3/3 pulses. Hold fire; continuing in 2 seconds.`,
+      );
+      return;
+    }
     if (hits.length)
       responseMessage(
-        `${r.step}: detected ${r.hits}/3 pulses. Confirm only after firing exactly three. Threshold ${detector.threshold}.`,
+        `${r.step}: detected ${r.hits}/3 pulses. Threshold ${detector.threshold}.`,
       );
+    else if (r.hits && time - r.lastHit > RESPONSE_PARTIAL)
+      retryResponse(r, false, `Expected 3 pulses, detected ${r.hits}.`);
   } else if (r.phase === "quiet") {
-    if (time >= r.quietAt && hits.length) {
-      retryResponse(r, true, "Unexpected detection during the no-fire check.");
+    if (hits.length) {
+      retryResponse(
+        r,
+        true,
+        "Unexpected detection within 2 seconds of the third pulse.",
+      );
       return;
     }
     if (time >= r.until) {
       r.total += r.hits;
       r.allPeaks.push(...r.peaks);
       if (r.index < responseOrder.length - 1) {
+        sound("pass");
         responseStep(r.index + 1);
         return;
       }
@@ -1047,11 +1223,15 @@ function processResponse(frame, time) {
         "9 / 9 guided pulses verified · three no-fire checks passed";
       $("arm").disabled = !connected;
       responseMessage(
-        `Calibration complete. Threshold ${threshold}; dark, gray and bright checks passed. Arm detection, then run a counted moving/video test. Video rejection counts remain visible below.`,
+        `Calibration complete. Threshold ${threshold}; dark, gray and bright checks passed. Detection armed; run a counted moving/video test before relying on it. Video rejection counts remain visible below.`,
       );
+      sound("done");
+      // Armed and back to the range with no further phone interaction.
+      ready(true);
       notify(
-        "Guided calibration passed. Alignment and shooter zero retained. Arm detection when ready.",
+        "Setup complete: detection armed and the projector returned to the range. You can put the phone down.",
       );
+      finishSetup();
     }
   }
 }
@@ -1362,3 +1542,6 @@ window.addEventListener("pageshow", () => {
   if (!cameraHealthTimer)
     cameraHealthTimer = setInterval(publishCameraHealth, 1000);
 });
+
+// Opened from the operator's QR / full phone link: connect immediately.
+if (phonePairKey) $("connect").click();

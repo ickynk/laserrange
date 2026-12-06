@@ -81,6 +81,7 @@ for (const separate of [false, true])
         }, 20);
       });
       await phone.goto(`${origin}/phone#code=${code}`);
+      await phone.locator("#manualSetup").evaluate((d) => (d.open = true));
       await phone.locator("#connect").click();
       await expect(phone.locator("#phoneNotice")).toContainText("Connected");
       await phone.locator("#startCamera").click();

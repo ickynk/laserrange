@@ -76,6 +76,7 @@ test("Camera health controls preserve qualification, verify hardware settings an
     await phone.goto(
       origin + "/phone#code=" + (await page.locator("#pairCode").textContent()),
     );
+    await phone.locator("#manualSetup").evaluate((d) => (d.open = true));
     await phone.locator("#connect").click();
     await phone.locator("#startCamera").click();
     await expect(phone.locator("#phoneNotice")).toContainText("Camera running");
@@ -188,6 +189,7 @@ test("Camera controls require a running camera before offering settings", async 
   page,
 }) => {
   await page.goto("/phone");
+  await page.locator("#manualSetup").evaluate((d) => (d.open = true));
   await page.locator("#cameraHardware > summary").click();
   await expect(page.locator("#cameraSettingsResult")).toContainText(
     "Enable the camera",

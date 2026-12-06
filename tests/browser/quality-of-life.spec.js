@@ -144,6 +144,7 @@ test("QR pairing link and rate-limit cooldown recover without refresh or manual 
       };
     });
     await phone.goto(url);
+    await phone.locator("#manualSetup").evaluate((d) => (d.open = true));
     await expect(phone.locator("#code")).toHaveValue(code);
     await phone.locator("#connect").click();
     await expect(page.locator("#connection")).toHaveText(

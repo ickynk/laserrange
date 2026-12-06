@@ -3,6 +3,7 @@ test("Manual preview zoom, drag and pinch preserve image coordinates and do not 
   page,
 }) => {
   await page.goto("/phone");
+  await page.locator("#manualSetup").evaluate((d) => (d.open = true));
   await page.evaluate(async () => {
     const { alignmentView } = await import("/core/alignment-view.js");
     const v = document.createElement("div");
@@ -94,6 +95,7 @@ test("Failed automatic alignment offers usable manual corners, zoom controls and
       });
     });
     await page.goto(`${origin}/phone#code=${code}`);
+    await page.locator("#manualSetup").evaluate((d) => (d.open = true));
     await page.locator("#connect").click();
     await expect(page.locator("#phoneNotice")).toContainText("Connected");
     await page.locator("#showPattern").click();

@@ -66,6 +66,7 @@ for (const { separate, fast } of [
       await phone.goto(
         `${origin}/phone#code=${await page.locator("#pairCode").textContent()}`,
       );
+      await phone.locator("#manualSetup").evaluate((d) => (d.open = true));
       await phone.locator("#connect").click();
       await expect(phone.locator("#phoneNotice")).toContainText("Connected");
       await phone.locator("#voiceOptions > summary").click();
@@ -135,6 +136,7 @@ test("Unsupported recognition is actionable without affecting phone UI", async (
     window.webkitSpeechRecognition = undefined;
   });
   await page.goto("/phone");
+  await page.locator("#manualSetup").evaluate((d) => (d.open = true));
   await page.locator("#voiceOptions > summary").click();
   await expect(page.locator("#enableVoice")).toBeDisabled();
   await expect(page.locator("#voiceStatus")).toContainText("unavailable");

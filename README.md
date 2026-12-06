@@ -37,6 +37,7 @@ No build step, database, paid service, or native mobile app is needed. Dependenc
 - Optional phone voice commands: Moving (next segment), Cover (reload), Retrograde (previous segment); browser support/internet requirements vary.
 - Optional segment holds with shooter-operated Next/Previous; projector laser/click controls for Start, Restart, saved ranges and End.
 - Scenario quick-save in browser storage, persistent host range/video-link folders, and versioned JSON import/export including custom target images.
+- One-tap phone setup: scanning the QR connects; **Start setup** starts the camera, aligns, runs guided calibration (each background advances 2 seconds after the third pulse, with beeps and automatic retries), arms detection and returns the projector to the range. The camera preview ignores stray taps outside manual alignment.
 - Host pairing link/QR code, six-digit phone pairing, role isolation, origin checks, limited connection attempts, and automatic cooldown/recovery after temporary message rate limits.
 - Browser rear camera, automatic black-and-white coded-marker alignment with an independent center check and manual numbered-crosshair fallback, perspective rectification, ambient baseline, three test pulses, red/green selection, and adjustable threshold.
 - Optional five-shot screen zero per shooter, with reviewed correction, group checks and reset on alignment changes.

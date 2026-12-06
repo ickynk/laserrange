@@ -12,18 +12,43 @@
       <span class="tag">CAMERA</span>
     </header>
     <main>
-      <h1>Connect your view.</h1>
+      <h1>Camera setup</h1>
       <p id="phoneNotice" role="status">
-        Pair with the host, then keep this page in the foreground.
+        Open this page from the operator's QR code, then tap Start setup. Keep
+        this page in the foreground.
       </p>
-      <div class="row">
-        <label
-          >Pairing code<input
-            id="code"
-            inputmode="numeric"
-            maxlength="6"
-            placeholder="6 digits" /></label
-        ><button id="connect" class="primary">Connect</button>
+      <section id="setup">
+        <button id="setupStart" class="primary">Start setup</button
+        ><button id="setupCancel" hidden>Stop setup</button>
+        <ol id="setupSteps">
+          <li data-stage="connect">Connect</li>
+          <li data-stage="camera">Camera</li>
+          <li data-stage="align">Align</li>
+          <li data-stage="calibrate">Calibrate</li>
+          <li data-stage="armed">Armed</li>
+        </ol>
+        <p class="hint">
+          Mount the phone where it sees the whole projected frame, then tap
+          Start setup once and leave the phone alone. On each of the three
+          backgrounds, fire 3 separate pulses at the crosshair after the high
+          double beep. Each pulse gives a short beep; 2 seconds after the third
+          it moves on by itself. A low tone means hold fire: that background
+          restarts automatically. When it finishes, detection is armed and the
+          projector returns to the range.
+        </p>
+        <p id="alignmentStatus" role="status">
+          Alignment not started. Showing calibration ends any running session.
+        </p>
+        <p id="responseStatus" role="status">
+          Calibration not started. It meters a chart, adjusts supported camera
+          exposure, then verifies pulses on dark, gray and bright backgrounds.
+        </p>
+      </section>
+      <div class="phonePreview" id="alignmentViewport">
+        <div id="alignmentImage">
+          <video id="camera" autoplay muted playsinline></video
+          ><canvas id="cornerOverlay"></canvas>
+        </div>
       </div>
       <details id="voiceOptions">
         <summary>Voice range controls</summary>
@@ -50,12 +75,6 @@
         <p id="voiceStatus" role="status">Voice controls off.</p>
         <p id="voiceResult" role="status"></p>
       </details>
-      <button id="startCamera">Enable rear camera</button
-      ><label
-        >Camera<select id="cameraSelect">
-          <option value="">Default rear camera</option>
-        </select></label
-      >
       <section id="phoneHealth">
         <h2>Camera health</h2>
         <p id="phoneHealthStatus" role="status">
@@ -75,127 +94,143 @@
         </p>
         <div id="cameraHardwareControls"></div>
       </section>
-      <div class="row">
-        <button id="showPattern">Show calibration &amp; auto-align</button>
-        <button id="hidePattern">Return projector to range</button>
-      </div>
-      <p id="alignmentStatus" role="status">
-        Show the pattern to align automatically, or select corners manually.
-        Showing calibration ends any running session.
-      </p>
-      <div class="phonePreview" id="alignmentViewport">
-        <div id="alignmentImage">
-          <video id="camera" autoplay muted playsinline></video
-          ><canvas id="cornerOverlay"></canvas>
+      <details id="manualSetup">
+        <summary>Manual setup &amp; troubleshooting</summary>
+        <p class="hint">
+          Start setup does all of this automatically. Use these controls only to
+          pair by code, choose a camera, align by hand or adjust detection.
+        </p>
+        <div class="row">
+          <label
+            >Pairing code<input
+              id="code"
+              inputmode="numeric"
+              maxlength="6"
+              placeholder="6 digits" /></label
+          ><button id="connect" class="primary">Connect</button>
         </div>
-      </div>
-      <div class="row">
-        <button id="zoomOut" aria-label="Zoom out">−</button>
-        <output id="zoomLevel">1.0×</output>
-        <button id="zoomIn" aria-label="Zoom in">+</button>
-        <button id="fitImage">Fit image</button>
-      </div>
-      <label class="check"
-        ><input id="panImage" type="checkbox" /> Pan only (no corner
-        placement)</label
-      >
-      <p class="hint">
-        Pinch or use +/− to zoom. Drag to pan; tap to place anchors. Preview
-        zoom does not change camera alignment.
-      </p>
-      <div class="steps">
-        <section>
-          <span class="eyebrow">01 / SCREEN ALIGNMENT</span>
-          <h2>Align the projected frame</h2>
-          <p class="hint">
-            Use Show calibration &amp; auto-align above. Verify the detected
-            outline. If automatic alignment fails, tap the exact centers of
-            numbered crosshairs 1 → 2 → 3 → 4. Do not tap code corners or outer
-            screen edges. Use the normal 1× rear lens and keep all five codes in
-            view.
-          </p>
-          <div class="row">
-            <button id="autoCorners">Retry automatic alignment</button
-            ><button id="resetCorners">Reset anchors</button>
-          </div>
-          <button id="undoCorner">Undo last anchor</button>
-          <p id="cornerStatus">0 / 4 anchors</p>
-        </section>
-        <section>
-          <span class="eyebrow">02 / AMBIENT LIGHT</span>
-          <h2>Learn the background</h2>
-          <label
-            >Laser color<select id="laserColor">
-              <option value="red">Red</option>
-              <option value="green">Green</option>
-            </select></label
-          ><button id="responseStart">Guided color / laser calibration</button
-          ><button id="responseCancel" hidden>Cancel guided calibration</button
-          ><button id="responseConfirm" hidden>I fired exactly 3 pulses</button>
-          <p id="responseStatus" role="status">
-            Recommended: meter a fixed RGB/grayscale chart, adjust supported
-            camera exposure, then verify pulses on dark, gray and bright
-            backgrounds.
-          </p>
-          <label
-            ><input type="checkbox" id="responseExposure" checked />Allow guided
-            calibration to adjust camera exposure while metering the chart
-            (supported cameras only)</label
-          >
-          <p id="responseReport" class="hint"></p>
-          <button id="baseline">Capture 3-second baseline</button
-          ><label
-            >Sensitivity threshold<input
-              id="threshold"
-              type="range"
-              min="5"
-              max="180"
-              value="55"
-            /><span id="thresholdValue">55</span></label
-          >
-          <label
-            >Moving-scene filter<select id="motionFilterProfile">
-              <option value="balanced" selected>Balanced · recommended</option>
-              <option value="strict">Strict · fewest motion false shots</option>
-              <option value="off">Off · previous behavior</option>
-            </select></label
-          >
-          <p id="motionFilterStatus" class="hint">
-            While projected content moves, a strike must be clearly more
-            saturated than the content around it (3D and uploaded video).
-            Stationary scenes are unaffected; shot timing is preserved.
-          </p>
-          <label
-            >Video filter<select id="videoFilterProfile">
-              <option value="balanced" selected>Balanced · recommended</option>
-              <option value="strict">Strict · tighter onset checks</option>
-              <option value="sensitive">Sensitive · recover more pulses</option>
-            </select></label
-          >
-          <p id="videoFilterStatus" class="hint">
-            Video filtering evaluates each onset immediately; there is no shot
-            cooldown.
-          </p>
-          <p class="hint">
-            Lower thresholds detect fainter lasers. Your selected threshold
-            stays fixed through scene changes and reconnects. Scene changes
-            automatically refresh sensitivity without resetting corners or
-            repeating the pulse check. Hold fire while adjusting. Do not fire
-            during baseline capture. Higher thresholds reject more noise but may
-            miss faint pulses. A sampled off-frame separates consecutive
-            emissions. Short colored flashes in YouTube can still resemble a
-            laser. Uploaded files allow additional source-video subtraction.
-          </p>
-        </section>
-        <section>
-          <span class="eyebrow">03 / LASER CHECK</span>
-          <h2>Confirm three test pulses</h2>
-          <button id="test">Start pulse test</button>
-          <p id="testStatus">0 / 3 pulses detected</p>
-          <button id="arm" class="primary" disabled>Arm detection</button
-          ><button id="disarm">Disarm</button>
-        </section>
-      </div>
+        <button id="startCamera">Enable rear camera</button
+        ><label
+          >Camera<select id="cameraSelect">
+            <option value="">Default rear camera</option>
+          </select></label
+        >
+        <div class="row">
+          <button id="showPattern">Show calibration &amp; auto-align</button>
+          <button id="hidePattern">Return projector to range</button>
+        </div>
+        <div class="row">
+          <button id="zoomOut" aria-label="Zoom out">−</button>
+          <output id="zoomLevel">1.0×</output>
+          <button id="zoomIn" aria-label="Zoom in">+</button>
+          <button id="fitImage">Fit image</button>
+        </div>
+        <label class="check"
+          ><input id="panImage" type="checkbox" /> Pan only (no corner
+          placement)</label
+        >
+        <p class="hint">
+          Pinch or use +/− to zoom. Drag to pan; tap to place anchors. Preview
+          zoom does not change camera alignment.
+        </p>
+        <div class="steps">
+          <section>
+            <span class="eyebrow">01 / SCREEN ALIGNMENT</span>
+            <h2>Align the projected frame</h2>
+            <p class="hint">
+              Use Show calibration &amp; auto-align above. Verify the detected
+              outline. If automatic alignment fails, tap the exact centers of
+              numbered crosshairs 1 → 2 → 3 → 4. Do not tap code corners or
+              outer screen edges. Use the normal 1× rear lens and keep all five
+              codes in view.
+            </p>
+            <div class="row">
+              <button id="autoCorners">Retry automatic alignment</button
+              ><button id="resetCorners">Reset anchors</button>
+            </div>
+            <button id="undoCorner">Undo last anchor</button>
+            <p id="cornerStatus">0 / 4 anchors</p>
+          </section>
+          <section>
+            <span class="eyebrow">02 / AMBIENT LIGHT</span>
+            <h2>Learn the background</h2>
+            <label
+              >Laser color<select id="laserColor">
+                <option value="red">Red</option>
+                <option value="green">Green</option>
+              </select></label
+            ><button id="responseStart">Guided color / laser calibration</button
+            ><button id="responseCancel" hidden>
+              Cancel guided calibration
+            </button>
+            <label
+              ><input type="checkbox" id="responseExposure" checked />Allow
+              guided calibration to adjust camera exposure while metering the
+              chart (supported cameras only)</label
+            >
+            <p id="responseReport" class="hint"></p>
+            <button id="baseline">Capture 3-second baseline</button
+            ><label
+              >Sensitivity threshold<input
+                id="threshold"
+                type="range"
+                min="5"
+                max="180"
+                value="55"
+              /><span id="thresholdValue">55</span></label
+            >
+            <label
+              >Moving-scene filter<select id="motionFilterProfile">
+                <option value="balanced" selected>
+                  Balanced · recommended
+                </option>
+                <option value="strict">
+                  Strict · fewest motion false shots
+                </option>
+                <option value="off">Off · previous behavior</option>
+              </select></label
+            >
+            <p id="motionFilterStatus" class="hint">
+              While projected content moves, a strike must be clearly more
+              saturated than the content around it (3D and uploaded video).
+              Stationary scenes are unaffected; shot timing is preserved.
+            </p>
+            <label
+              >Video filter<select id="videoFilterProfile">
+                <option value="balanced" selected>
+                  Balanced · recommended
+                </option>
+                <option value="strict">Strict · tighter onset checks</option>
+                <option value="sensitive">
+                  Sensitive · recover more pulses
+                </option>
+              </select></label
+            >
+            <p id="videoFilterStatus" class="hint">
+              Video filtering evaluates each onset immediately; there is no shot
+              cooldown.
+            </p>
+            <p class="hint">
+              Lower thresholds detect fainter lasers. Your selected threshold
+              stays fixed through scene changes and reconnects. Scene changes
+              automatically refresh sensitivity without resetting corners or
+              repeating the pulse check. Hold fire while adjusting. Do not fire
+              during baseline capture. Higher thresholds reject more noise but
+              may miss faint pulses. A sampled off-frame separates consecutive
+              emissions. Short colored flashes in YouTube can still resemble a
+              laser. Uploaded files allow additional source-video subtraction.
+            </p>
+          </section>
+          <section>
+            <span class="eyebrow">03 / LASER CHECK</span>
+            <h2>Confirm three test pulses</h2>
+            <button id="test">Start pulse test</button>
+            <p id="testStatus">0 / 3 pulses detected</p>
+            <button id="arm" class="primary" disabled>Arm detection</button
+            ><button id="disarm">Disarm</button>
+          </section>
+        </div>
+      </details>
       <section>
         <h2>Optional five-shot screen zero</h2>
         <p class="hint">

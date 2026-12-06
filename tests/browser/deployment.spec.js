@@ -119,11 +119,10 @@ test("Home HTTPS gateway routes operator, secure QR pairing, reconnect and camer
       };
     });
     await phone.goto(link);
-    await expect(phone.locator("#phoneNotice")).toContainText(
-      "Secure phone link loaded",
-    );
+    await phone.locator("#manualSetup").evaluate((d) => (d.open = true));
     expect(new URL(phone.url()).hash).toBe("");
-    await phone.locator("#connect").click();
+    // Opening the secure QR link connects without tapping Connect.
+    await expect(phone.locator("#phoneNotice")).toContainText("Connected");
     await expect(host.locator("#connection")).toHaveText(
       "Camera connected · detection not armed",
     );

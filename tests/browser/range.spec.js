@@ -57,6 +57,7 @@ test("Phone UI loads and rejects baseline before alignment", async ({
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("/phone");
+  await page.locator("#manualSetup").evaluate((d) => (d.open = true));
   await page.locator("#baseline").click();
   await expect(page.locator("#phoneNotice")).toContainText("Align");
   await expect(page.locator("#arm")).toBeDisabled();
