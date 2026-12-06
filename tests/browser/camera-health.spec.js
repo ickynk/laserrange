@@ -80,6 +80,8 @@ test("Camera health controls preserve qualification, verify hardware settings an
     await phone.locator("#connect").click();
     await phone.locator("#startCamera").click();
     await expect(phone.locator("#phoneNotice")).toContainText("Camera running");
+    // The preview only accepts corner taps in explicit manual alignment.
+    await phone.locator("#resetCorners").click();
     for (const [x, y] of [
       [0.04, 0.07],
       [0.96, 0.07],
