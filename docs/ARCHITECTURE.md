@@ -2,16 +2,16 @@
 
 ## Components
 
-| Component | Responsibility |
-|---|---|
-| `server.js` | HTTP(S) static assets, QR generation, authenticated host sessions, origin-checked WebSocket relay |
-| `public/host.js` | Editor controls, pairing, render history, turn-based sessions, video review |
-| `public/range.js` | Three.js scene, geometry, camera path, historical raycasting, barriers |
-| `public/phone.js` | Camera lifecycle, alignment, baseline/test gate, rectification, detection and shot snapshots |
-| `public/core/geometry.js` | Eight-parameter homography solve, convexity validation, pixel mapping |
-| `public/core/detector.js` | Chroma excess, temporal onset, connected components, source-frame selection |
-| `public/core/scenario.js` | Versioned schema validation, deterministic path motion, summary math |
-| `public/core/channel.js` | Browser WebSocket channel and round-trip clock-offset estimates |
+| Component                 | Responsibility                                                                                    |
+| ------------------------- | ------------------------------------------------------------------------------------------------- |
+| `server.js`               | HTTP(S) static assets, QR generation, authenticated host sessions, origin-checked WebSocket relay |
+| `public/host.js`          | Editor controls, pairing, render history, turn-based sessions, video review                       |
+| `public/range.js`         | Three.js scene, geometry, camera path, historical raycasting, barriers                            |
+| `public/phone.js`         | Camera lifecycle, alignment, baseline/test gate, rectification, detection and shot snapshots      |
+| `public/core/geometry.js` | Eight-parameter homography solve, convexity validation, pixel mapping                             |
+| `public/core/detector.js` | Chroma excess, temporal onset, connected components, source-frame selection                       |
+| `public/core/scenario.js` | Versioned schema validation, deterministic path motion, summary math                              |
+| `public/core/channel.js`  | Browser WebSocket channel and round-trip clock-offset estimates                                   |
 
 ## Image pipeline
 
@@ -107,7 +107,6 @@ Uploaded video suppresses detection when source frames are stale instead of fall
 
 Manual thresholds range from 5 to 180 and become the authoritative setting immediately, before a host-triggered refresh can run. A manual choice survives baseline capture, content changes and reconnection in the current phone page. Changing it still requires the three-pulse check. Automatic scene refresh seeds the previous frame and updates color response without learning a higher noise threshold from video motion.
 
-
 ## Scenario extensions and video confirmation profiles
 
 Version-1 scenario JSON accepts optional asset, rotation, scoring-zone, repeat/easing, camera speed/heading and session countdown/audio fields. Missing fields preserve legacy behavior. Both renderers use the same geometry, visibility and scoring functions. Raycasts recurse into asset parts; impacts attach in part coordinates. Zone priority is array order; points supplement existing hit/miss/no-shoot classification.
@@ -116,7 +115,6 @@ The operator sends a future shared start timestamp for countdown. Both views cla
 
 Video profiles use the immediate onset checks above. Counters expose acceptance/rejection reasons; they do not measure hardware recall.
 
-
 ## Editor assets, custom images and persistence
 
 `core/assets.js` generates full-volume mannequins and multipart barrier models. Part-local impact transforms survive target yaw rotation. Custom-image backers load embedded raster data into a canvas texture, with late image callbacks ignored after texture disposal. `core/image-crop.js` crops/re-encodes raster uploads before adding them to scenario JSON. Per-image and total-image bounds are validated by both browser and host.
@@ -124,7 +122,6 @@ Video profiles use the immediate onset checks above. Counters expose acceptance/
 `core/camera-path.js` provides a pure elapsed-time camera pose for playback and historical raycasts. Optional per-segment focus points supply yaw/pitch; adjacent orientations interpolate across a bounded smoothstep window at path joins using the shortest yaw arc. No frame-history state is used, so delayed shots score from the same pose as the projector. Camera position still uses piecewise linear movement.
 
 Authenticated `/api/library/ranges` and `/api/library/videos` endpoints list/save items and load/delete by server-generated UUID. The host writes individual JSON files using a temporary file and rename. Names are labels, never paths. Input size, scenario schema and supported YouTube URLs are checked. Files are outside the static public root; phone session tokens are insufficient. `RANGE_DATA_DIR` overrides the default host `data` folder.
-
 
 ## Segment clock and projector controls
 
@@ -142,7 +139,6 @@ Range Health measurements are observational; its separate camera recovery contro
 
 `HardwareTest` computes raw-event counts, nine-point raw/zero-corrected placement medians, reference/FPS medians and acknowledged voice actions. The operator `health-panel` observes paired live shot messages before normal projector-control/ammunition scoring and labels that distinction. Placement instead consumes those pulses, uses the existing calibration canvas/reference path to show a static measurement board and snapshots the shooter zero; it applies no adjustment. The board uses the same fixed screen geometry in both display modes. Settling/old pulses are excluded between points. Other test types observe normal live sessions. Results are marked Completed, Incomplete or Interrupted, never automatically certified as accurate. A bounded 12-result aggregate history is stored in operator localStorage; raw video/audio/images are not retained.
 
-
 Pulse identity is maintained in `LaserDetector` using bounded local tracks against the pre-onset camera frame (`pulse-track.js`). Continuations update the track location but cannot move the emitted shot. Tight disconnected islands are consolidated around their largest component; distant simultaneous components remain review-only. Observed absence lasting at least 35 ms rearms that neighborhood. When a readable source is available, projected color cannot hold a continuation track active. Adaptation/reset clears tracks, and long frame gaps reseed detection. The video filter separately follows fading trails to retain onset time/image while rejecting constant-strength translated highlights and nearby vacated-color onsets. This camera-only classification remains ambiguous; physically indistinguishable projected flashes cannot be guaranteed rejection.
 
 Optional fast voice mode requests interim speech results and debounces exact commands for 250 ms. Recognition index, session identity, availability, stop/restart and final-result guards prevent repeated or stale execution. Final-only mode remains the default; neither mode stores audio. Equal-error source-reference matches now select the newest frame rather than the oldest, without altering the best-image-match criterion.
@@ -155,11 +151,9 @@ Rendered scene time and elapsed physics time are separate: camera endpoint holds
 
 Hidden scheduled props stop colliding and freeze until visible again. They retain broken/released state across repeated appearances. Supports, shards and released steel do not score; shards do not intercept raycasts. Cans and rubber can be hit repeatedly. Scenario validation rejects drawn paths for reactive assets, invalid controls and configurations exceeding 160 estimated reactive bodies. Collision envelopes approximate detailed visual geometry; joint models, impulses, friction and restitution are simulation parameters, not measured ballistic response.
 
-
 Reactive target refinement: `dodecahedron.js` provides shared vertices and twelve pentagonal faces for both the rendered rubber mesh and Cannon convex hull. Legacy `rubber-hex` assets remain valid and use the corrected shape; new ranges use `rubber-dodeca`. Rubber/surface contact materials explicitly provide bounce/friction. Tree plate diameter is capped by the vertical center spacing. Sliding steel adds a constrained vertical degree of freedom with a base stop. `hitsToFall` is counted per plate (per swing for a tree), and both counters and slide state are checkpointed for delayed scoring/replay.
 
 Cardboard has separate front/back planes with face metadata. `backImageMode` selects blank/repeated/separate imagery; `backImage` is validated and counted in the existing aggregate image limit. `backRole` optionally overrides the resolved front role. Back-face scoring reverses local X to match the image's displayed orientation, and marks attach to the face mesh. The pure `targetRotation` function evaluates a smooth alternating turn from `turn.enabled/angle/hold/duration`; range poses use elapsed physics time so camera holds do not freeze turning. Front/back rendering preserves existing cardboard thickness and front mesh names for compatibility.
-
 
 ### Camera health and recovery
 
@@ -189,4 +183,4 @@ Research basis: [DryFireOnline's published manual](https://dryfireonline.com/ind
 
 ### Laser strength floor
 
-Guided calibration records the laser-channel chroma of each verified pulse (nine pulses over dark, gray and bright backgrounds; three for the manual pulse check). Live candidates whose peak chroma is below 60% of the weakest verified pulse, and never below the onset threshold, are rejected as "below calibrated laser strength" in every mode outside calibration. A quiet camera can calibrate to a very low onset threshold; this floor keeps faint color fringes on fast-moving projected content (for example a spinning Texas star on a DLP projector) from counting as shots, while real pulses, which are far more saturated, pass. The floor resets whenever alignment, color, threshold or camera settings change.
+Guided calibration records the laser-channel chroma of each verified pulse (nine pulses over dark, gray and bright backgrounds; three for the manual pulse check). The floor is 60% of the weakest verified pulse (not clamped to the onset threshold). It is checked only where the moving-scene guard sees projected content changing, alongside the scene-color check: a candidate there whose peak chroma is below the floor is rejected as "below calibrated laser strength". Strikes on stationary content (a plate or slider before it moves, the star before it spins) never use the floor, so a weak laser on bright steel is still detected. This keeps faint color fringes on fast-moving projected content (for example a spinning Texas star on a DLP projector) from counting as shots. The phone's moving-scene filter status shows "Laser strength: floor · weakest shot · strongest rejected motion" so the margin can be checked on real hardware. The floor resets whenever alignment, color, threshold or camera settings change.

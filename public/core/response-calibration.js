@@ -204,15 +204,16 @@ export function exposureAdjustment(supported, settings, meter) {
   return { status: "unavailable" };
 }
 
-// Minimum laser-channel chroma for a live candidate: a fraction of the
-// weakest verified pulse of this laser (across dark, gray and bright
-// backgrounds), never below the onset threshold. Motion artifacts and color
-// fringes that clear a low noise threshold are far weaker than a real dot.
+// Minimum laser-channel chroma for a candidate where projected content is
+// moving: a fraction of the weakest verified pulse of this laser (across
+// dark, gray and bright backgrounds). It is deliberately NOT raised to the
+// onset threshold: on bright surfaces a real dot's absolute chroma can sit
+// near the threshold even though its onset clearly exceeds it.
 export const LASER_STRENGTH_FRACTION = 0.6;
-export function laserStrengthFloor(chromas, threshold) {
+export function laserStrengthFloor(chromas) {
   if (chromas.length < 3 || chromas.some((c) => !Number.isFinite(c))) return 0;
   return Math.max(
-    threshold,
+    0,
     Math.floor(Math.min(...chromas) * LASER_STRENGTH_FRACTION),
   );
 }

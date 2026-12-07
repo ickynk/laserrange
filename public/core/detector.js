@@ -26,6 +26,9 @@ export class LaserDetector {
     this.tracks = [];
     this.pending = [];
     this.reasons = {};
+    // Laser-channel chroma seen on moving-scene rejections and on published
+    // shots, so the laser strength floor can be checked against real data.
+    this.strength = { rejectedMax: null, shotMin: null };
     this.previous = null;
     this.lastShot = -Infinity;
     this.lastFrame = null;
@@ -349,7 +352,7 @@ export class LaserDetector {
     // reflects every onset in that frame once each has been judged.
     const group = { members: [], certain: !temporalOnly && !!reference };
     for (const p of fresh) {
-      const verdict = this.#screen(p, frame, { brightnessFloor, chromaFloor });
+      const verdict = this.#screen(p, frame, { brightnessFloor });
       if (verdict) {
         this.reject(verdict, p);
         continue;
@@ -360,6 +363,7 @@ export class LaserDetector {
         gain: this.gain,
         offset: this.offset,
         profile,
+        chromaFloor,
         judged: true,
       };
       const reason = this.#judge(candidate, window.refs, profile);
@@ -405,13 +409,9 @@ export class LaserDetector {
     );
   }
   // Camera-only evidence, available immediately. Returns a rejection reason.
-  #screen(p, frame, { brightnessFloor, chromaFloor }) {
+  #screen(p, frame, { brightnessFloor }) {
     if (brightnessFloor && p.peakBrightness < brightnessFloor)
       return "below calibrated brightness";
-    // Far less saturated than any verified pulse of this laser: not the laser
-    // (e.g. color fringes on fast-moving projected content).
-    if (chromaFloor && p.peakChroma < chromaFloor)
-      return "below calibrated laser strength";
     p.samples = p.members.map((q) => ({
       p: q,
       c: chroma(frame, q * 4, this.color),
@@ -435,6 +435,12 @@ export class LaserDetector {
     const floor =
       c.gain * ceiling + c.offset + this.threshold * profile.peakFactor;
     if (c.peakChroma < floor) return "scene color";
+    // Where projected content moves, a strike must also be a meaningful
+    // fraction of this laser's verified strength: faint color fringes on
+    // fast-moving content (e.g. a spinning star on a DLP projector) can clear
+    // a low noise threshold. Stationary regions never apply this.
+    if (c.chromaFloor && c.peakChroma < c.chromaFloor)
+      return "below calibrated laser strength";
     // Only pixels clearly more saturated than the local projected content
     // belong to the emission. Report their center, so moving content that
     // merged with the dot cannot drag the published impact point.
@@ -463,6 +469,11 @@ export class LaserDetector {
   }
   #publish(c) {
     if (c.track) c.track.jump = true;
+    if (Number.isFinite(c.peakChroma))
+      this.strength.shotMin = Math.min(
+        this.strength.shotMin ?? Infinity,
+        c.peakChroma,
+      );
     return {
       x: c.x,
       y: c.y,
@@ -496,6 +507,14 @@ export class LaserDetector {
   }
   reject(reason, candidate = null) {
     this.reasons[reason] = (this.reasons[reason] || 0) + 1;
+    if (
+      ["scene color", "below calibrated laser strength"].includes(reason) &&
+      Number.isFinite(candidate?.peakChroma)
+    )
+      this.strength.rejectedMax = Math.max(
+        this.strength.rejectedMax ?? -Infinity,
+        candidate.peakChroma,
+      );
     // Stop following rejected projected motion: its track would otherwise
     // swallow a genuine dot landing on the moving object as a "continuation".
     if (candidate?.track) candidate.track.rejected = true;

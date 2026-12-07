@@ -326,6 +326,17 @@ $("connect").onclick = () => {
     .on("fault", notify);
 };
 // Video and moving-scene rejections share Range Health's reason counters.
+// Laser strength numbers for tuning: calibrated floor, weakest accepted shot
+// and strongest rejected moving-scene candidate (laser-channel chroma).
+function strengthSummary() {
+  const { rejectedMax, shotMin } = detector.strength;
+  const parts = [
+    laserChromaFloor ? `floor ${laserChromaFloor}` : null,
+    shotMin !== null ? `weakest shot ${shotMin}` : null,
+    rejectedMax !== null ? `strongest rejected motion ${rejectedMax}` : null,
+  ].filter(Boolean);
+  return parts.length ? ` Laser strength: ${parts.join(" · ")}.` : "";
+}
 function combinedReasons() {
   const out = { ...videoFilter.reasons };
   for (const [reason, count] of Object.entries(detector.reasons))
@@ -1266,7 +1277,7 @@ function processResponse(frame, time) {
         r.allPeaks,
         Math.max(...r.measurements.map((m) => m.noise)),
       );
-      laserChromaFloor = laserStrengthFloor(r.allChromas, threshold);
+      laserChromaFloor = laserStrengthFloor(r.allChromas);
       $("responseReport").textContent += laserChromaFloor
         ? ` · Laser strength floor ${laserChromaFloor} (weakest verified pulse ${Math.min(...r.allChromas)}).`
         : "";
@@ -1438,10 +1449,7 @@ function processFrame() {
           $("arm").disabled = testCount < 3 || !connected;
           if (testCount >= 3) {
             testing = false;
-            laserChromaFloor = laserStrengthFloor(
-              testChromas,
-              detector.threshold,
-            );
+            laserChromaFloor = laserStrengthFloor(testChromas);
             notify(
               "Three pulses detected. Verify placement, then arm detection.",
             );
@@ -1470,7 +1478,7 @@ function processFrame() {
     $("motionFilterStatus").textContent =
       $("motionFilterProfile").value === "off"
         ? "Moving-scene filter off: every colored onset is reported as before."
-        : `Moving-scene filter ${$("motionFilterProfile").value} · ${motionCounts || "no rejections"} since last adjustment.`;
+        : `Moving-scene filter ${$("motionFilterProfile").value} · ${motionCounts || "no rejections"} since last adjustment.${strengthSummary()}`;
     let bright = 0,
       dark = 0,
       n = 0;

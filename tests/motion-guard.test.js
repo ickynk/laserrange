@@ -17,7 +17,13 @@ for (let i = 0; i < base.length; i += 4) base.set([...BACKGROUND, 255], i);
 let seed = 7;
 const random = () =>
   (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
-function scene({ targets = [], dots = [], noise = 0, camera = false } = {}) {
+function scene({
+  targets = [],
+  dots = [],
+  noise = 0,
+  camera = false,
+  dotColor = [255, 40, 40],
+} = {}) {
   const d = new Uint8ClampedArray(base);
   for (const { x, y, w, h, color = CARDBOARD, fringe } of targets) {
     // Camera-only color fringe on the leading edge of fast-moving bright
@@ -34,8 +40,7 @@ function scene({ targets = [], dots = [], noise = 0, camera = false } = {}) {
   }
   for (const [x, y] of dots)
     for (let yy = y; yy < y + 3; yy++)
-      for (let xx = x; xx < x + 3; xx++)
-        d.set([255, 40, 40], (yy * W + xx) * 4);
+      for (let xx = x; xx < x + 3; xx++) d.set(dotColor, (yy * W + xx) * 4);
   if (noise)
     for (let i = 0; i < d.length; i += 4)
       for (let c = 0; c < 3; c++) d[i + c] += (random() - 0.5) * 2 * noise;
@@ -63,6 +68,7 @@ function run({
   sourceNoise = 0,
   threshold = 37,
   chromaFloor = 0,
+  dotColor,
 }) {
   seed = 7;
   const d = new LaserDetector(W, H);
@@ -89,6 +95,7 @@ function run({
       dots,
       noise: cameraNoise,
       camera: true,
+      dotColor,
     });
     const history = sources.filter((s) => s.time + network <= t).slice(-20);
     const ref = chooseReference(camera, history, t);
@@ -315,13 +322,40 @@ test("Laser strength floor rejects faint color fringes on spinning steel at a lo
   assert.ok(without.falseShots >= 3, `false shots: ${without.falseShots}`);
   // Floor from verified pulses: 60% of the weakest laser chroma
   // ([255,40,40] reads as chroma 215 here).
-  const chromaFloor = laserStrengthFloor([215, 215, 215], 14);
+  const chromaFloor = laserStrengthFloor([215, 215, 215]);
   const guarded = run({ ...loose, motion: "balanced", chromaFloor });
   const detail = JSON.stringify({ ...guarded, hits: guarded.hits.length });
   assert.equal(guarded.falseShots, 0, detail);
   assert.equal(guarded.missed, 0, detail);
   assert.ok(guarded.reasons["below calibrated laser strength"] > 0, detail);
-  assert.equal(laserStrengthFloor([215, 120, 180], 14), 72);
-  assert.equal(laserStrengthFloor([20, 20, 20], 14), 14);
-  assert.equal(laserStrengthFloor([215, 215], 14), 0);
+  assert.equal(laserStrengthFloor([215, 120, 180]), 72);
+  // Not clamped to the onset threshold (field report: floor 36 from a
+  // threshold of 36 and weakest pulse 39 missed real hits on steel).
+  assert.equal(laserStrengthFloor([39, 60, 80]), 23);
+  assert.equal(laserStrengthFloor([215, 215]), 0);
+});
+
+test("Laser strength floor never rejects strikes on stationary content, however weak", () => {
+  // Weak dot on light steel that is not moving (e.g. a sliding plate before
+  // it is hit): chroma about 35, far below this deliberately high floor.
+  const plates = () => [
+    { x: 100, y: 100, w: 20, h: 40, color: [190, 192, 196] },
+    { x: 300, y: 100, w: 20, h: 40, color: [190, 192, 196] },
+  ];
+  const pulses = [
+    { at: 600, dot: () => [106, 110] },
+    { at: 1200, dot: () => [306, 120] },
+  ];
+  const r = run({
+    layout: plates,
+    pulses,
+    duration: 1800,
+    threshold: 30,
+    motion: "balanced",
+    chromaFloor: 150,
+    dotColor: [235, 200, 196],
+  });
+  const detail = JSON.stringify({ ...r, hits: r.hits.length });
+  assert.equal(r.missed, 0, detail);
+  assert.equal(r.falseShots, 0, detail);
 });
