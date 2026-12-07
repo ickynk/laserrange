@@ -124,6 +124,7 @@ export class LaserDetector {
       motion = "off",
       defer = false,
       brightnessFloor = 0,
+      chromaFloor = 0,
     } = {},
   ) {
     const { width: w, height: h } = this;
@@ -348,7 +349,7 @@ export class LaserDetector {
     // reflects every onset in that frame once each has been judged.
     const group = { members: [], certain: !temporalOnly && !!reference };
     for (const p of fresh) {
-      const verdict = this.#screen(p, frame, { brightnessFloor });
+      const verdict = this.#screen(p, frame, { brightnessFloor, chromaFloor });
       if (verdict) {
         this.reject(verdict, p);
         continue;
@@ -404,9 +405,13 @@ export class LaserDetector {
     );
   }
   // Camera-only evidence, available immediately. Returns a rejection reason.
-  #screen(p, frame, { brightnessFloor }) {
+  #screen(p, frame, { brightnessFloor, chromaFloor }) {
     if (brightnessFloor && p.peakBrightness < brightnessFloor)
       return "below calibrated brightness";
+    // Far less saturated than any verified pulse of this laser: not the laser
+    // (e.g. color fringes on fast-moving projected content).
+    if (chromaFloor && p.peakChroma < chromaFloor)
+      return "below calibrated laser strength";
     p.samples = p.members.map((q) => ({
       p: q,
       c: chroma(frame, q * 4, this.color),
@@ -463,6 +468,7 @@ export class LaserDetector {
       y: c.y,
       pixels: c.pixels,
       peakBrightness: c.peakBrightness,
+      peakChroma: c.peakChroma,
       confidence: c.confidence,
       time: c.time,
     };

@@ -246,6 +246,10 @@ for (const separate of [false, true])
           "Automatic exposure unavailable",
         );
       }
+      // Verified pulses set the minimum laser strength for live shots.
+      await expect(phone.locator("#responseReport")).toContainText(
+        "Laser strength floor",
+      );
       // Armed and back on the range without touching the phone.
       await expect(phone.locator("#arm")).toHaveText("Detection armed");
       await expect(page.locator("#connection")).toHaveText("Camera calibrated");

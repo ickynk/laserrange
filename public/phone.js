@@ -2,6 +2,7 @@ import {
   meterChart,
   exposureAdjustment,
   verifiedVideoFloor,
+  laserStrengthFloor,
   measureResponse,
   responseThreshold,
 } from "./core/response-calibration.js";
@@ -77,6 +78,9 @@ let channel,
   patternTimer;
 let alignmentQuality = null;
 let videoBrightnessFloor = 0;
+// Minimum laser chroma from verified pulses (see laserStrengthFloor).
+let laserChromaFloor = 0,
+  testChromas = [];
 let lastCameraFrame = 0,
   cameraStalled = false;
 let voiceRunId = null,
@@ -158,8 +162,10 @@ function invalidate(reason, { keepCorners = false } = {}) {
   adaptationFrames = [];
   baselineDone = false;
   videoBrightnessFloor = 0;
+  laserChromaFloor = 0;
   testing = false;
   testCount = 0;
+  testChromas = [];
   baselineFrames = [];
   baselineUntil = 0;
   detector.reset();
@@ -435,6 +441,7 @@ const cameraControls = installCameraControls({
     document.hidden,
   before: () => {
     videoBrightnessFloor = 0; // A measured optical margin no longer applies after hardware changes.
+    laserChromaFloor = 0;
     pauseDetection("Applying camera settings — hold fire.");
   },
   after: (success) => {
@@ -718,6 +725,7 @@ $("threshold").oninput = () => {
     "Manual sensitivity selected. Run the pulse check before arming.",
   );
   videoBrightnessFloor = 0;
+  laserChromaFloor = 0;
   manualThreshold = Number($("threshold").value);
   validatedThreshold = manualThreshold;
   detector.threshold = manualThreshold;
@@ -725,6 +733,7 @@ $("threshold").oninput = () => {
   $("thresholdValue").textContent = detector.threshold;
   ready(false);
   testCount = 0;
+  testChromas = [];
   testing = false;
   $("arm").disabled = true;
   $("testStatus").textContent = "0 / 3 pulses detected";
@@ -741,6 +750,7 @@ $("test").onclick = () => {
   if (!baselineDone) return notify("Capture a baseline first.");
   ready(false);
   testCount = 0;
+  testChromas = [];
   testing = true;
   // An in-flight scene refresh must not consume the first verification flashes.
   adaptingUntil = 0;
@@ -948,6 +958,7 @@ function responseStep(index) {
     frames: [],
     hits: 0,
     peaks: [],
+    chromas: [],
     retries: 0,
     remeasures: 0,
   });
@@ -981,6 +992,7 @@ function startResponse() {
     total: 0,
     exposureAttempts: 0,
     allPeaks: [],
+    allChromas: [],
     exposureNote: "",
   };
   $("responseReport").textContent = "";
@@ -1038,6 +1050,7 @@ function retryResponse(r, increase, reason) {
   detector.threshold = r.threshold;
   r.hits = 0;
   r.peaks = [];
+  r.chromas = [];
   r.phase = "retry-settle";
   r.until = performance.now() + 2500;
   sound("retry");
@@ -1160,6 +1173,7 @@ function processResponse(frame, time) {
           r.measurements = r.measurements.slice(0, 1);
           r.total = 0;
           r.allPeaks = [];
+          r.allChromas = [];
           responseMessage(
             `${reason} Threshold raised to ${needed}; repeating the dark background so every check uses it. Hold fire.`,
           );
@@ -1206,6 +1220,7 @@ function processResponse(frame, time) {
       r.hits += hits.length;
       r.lastHit = time;
       r.peaks.push(...hits.map((hit) => hit.peakBrightness));
+      r.chromas.push(...hits.map((hit) => hit.peakChroma));
       sound("pulse");
     }
     if (r.hits > 3) {
@@ -1239,6 +1254,7 @@ function processResponse(frame, time) {
     if (time >= r.until) {
       r.total += r.hits;
       r.allPeaks.push(...r.peaks);
+      r.allChromas.push(...r.chromas);
       if (r.index < responseOrder.length - 1) {
         sound("pass");
         responseStep(r.index + 1);
@@ -1250,6 +1266,10 @@ function processResponse(frame, time) {
         r.allPeaks,
         Math.max(...r.measurements.map((m) => m.noise)),
       );
+      laserChromaFloor = laserStrengthFloor(r.allChromas, threshold);
+      $("responseReport").textContent += laserChromaFloor
+        ? ` · Laser strength floor ${laserChromaFloor} (weakest verified pulse ${Math.min(...r.allChromas)}).`
+        : "";
       $("responseReport").textContent += videoBrightnessFloor
         ? ` · Verified video brightness floor ${videoBrightnessFloor}/255.`
         : " · No verified laser/background brightness gap: video uses onset guards; colored flashes still need review.";
@@ -1381,6 +1401,7 @@ function processFrame() {
         motion: guarded ? $("motionFilterProfile").value : "off",
         defer: liveRange,
         brightnessFloor: liveRange ? videoBrightnessFloor : 0,
+        chromaFloor: patternActive || testing ? 0 : laserChromaFloor,
       });
       if (videoMode) {
         // Uploaded media has a readable source: do not turn missing frames into shots.
@@ -1412,10 +1433,15 @@ function processFrame() {
         rectCtx.strokeRect(hit.x * W - 7, hit.y * H - 7, 14, 14);
         if (testing) {
           testCount++;
+          testChromas.push(hit.peakChroma);
           $("testStatus").textContent = `${testCount} / 3 pulses detected`;
           $("arm").disabled = testCount < 3 || !connected;
           if (testCount >= 3) {
             testing = false;
+            laserChromaFloor = laserStrengthFloor(
+              testChromas,
+              detector.threshold,
+            );
             notify(
               "Three pulses detected. Verify placement, then arm detection.",
             );

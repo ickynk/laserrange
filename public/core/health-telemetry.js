@@ -14,6 +14,7 @@ export function sanitizeHealth(m) {
     "unstable onset",
     "below calibrated brightness",
     "scene color",
+    "below calibrated laser strength",
   ]) {
     const n = number(m.reasons?.[key], 0, 1e9);
     if (n !== null) reasons[key] = n;

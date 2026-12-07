@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { LaserDetector, chooseReference } from "../public/core/detector.js";
 import { motionProfile, referenceSpan } from "../public/core/motion-guard.js";
+import { laserStrengthFloor } from "../public/core/response-calibration.js";
 
 // Real processing size, so size/shape limits match the phone.
 const W = 480,
@@ -16,13 +17,21 @@ for (let i = 0; i < base.length; i += 4) base.set([...BACKGROUND, 255], i);
 let seed = 7;
 const random = () =>
   (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
-function scene({ targets = [], dots = [], noise = 0 } = {}) {
+function scene({ targets = [], dots = [], noise = 0, camera = false } = {}) {
   const d = new Uint8ClampedArray(base);
-  for (const { x, y, w, h, color = CARDBOARD } of targets)
+  for (const { x, y, w, h, color = CARDBOARD, fringe } of targets) {
+    // Camera-only color fringe on the leading edge of fast-moving bright
+    // content (e.g. DLP color breakup); the projector never drew it.
+    if (camera && fringe)
+      for (let yy = Math.round(y); yy < Math.round(y + h); yy++)
+        for (let xx = Math.round(x + w); xx < Math.round(x + w + 4); xx++)
+          if (xx >= 0 && xx < W && yy >= 0 && yy < H)
+            d.set(fringe, (yy * W + xx) * 4);
     for (let yy = Math.round(y); yy < Math.round(y + h); yy++)
       for (let xx = Math.round(x); xx < Math.round(x + w); xx++)
         if (xx >= 0 && xx < W && yy >= 0 && yy < H)
           d.set(color, (yy * W + xx) * 4);
+  }
   for (const [x, y] of dots)
     for (let yy = y; yy < y + 3; yy++)
       for (let xx = x; xx < x + 3; xx++)
@@ -52,10 +61,12 @@ function run({
   cameraEvery = 33,
   cameraNoise = 0,
   sourceNoise = 0,
+  threshold = 37,
+  chromaFloor = 0,
 }) {
   seed = 7;
   const d = new LaserDetector(W, H);
-  d.threshold = 37;
+  d.threshold = threshold;
   const sources = [];
   for (let t = 0; t <= duration; t += 90)
     sources.push({
@@ -73,7 +84,12 @@ function run({
         shown.push({ xy, t });
         return xy;
       });
-    const camera = scene({ targets: layout(at), dots, noise: cameraNoise });
+    const camera = scene({
+      targets: layout(at),
+      dots,
+      noise: cameraNoise,
+      camera: true,
+    });
     const history = sources.filter((s) => s.time + network <= t).slice(-20);
     const ref = chooseReference(camera, history, t);
     for (const hit of d.detect(camera, ref?.data, t, {
@@ -81,6 +97,7 @@ function run({
       history,
       motion,
       defer: true,
+      chromaFloor,
     }))
       hits.push({ ...hit, releasedAt: t });
   }
@@ -259,4 +276,52 @@ test("The guard considers every source frame in the latency span, not only the b
   assert.equal(early.bracketed, false); // wait for a frame rendered at capture
   assert.equal(motionProfile("nonsense"), motionProfile("balanced"));
   assert.equal(motionProfile("off"), null);
+});
+
+test("Laser strength floor rejects faint color fringes on spinning steel at a low calibrated threshold", () => {
+  // Steel plates circling like a spinning Texas star, light gray as
+  // projected; the camera adds a faint red fringe on each leading edge.
+  const STEEL = [190, 192, 196];
+  const FRINGE = [215, 178, 178];
+  const star = (t) =>
+    Array.from({ length: 5 }, (_, i) => {
+      const a = (t / 1000) * 6 + (i * 2 * Math.PI) / 5;
+      return {
+        x: 240 + Math.cos(a) * 60 - 6,
+        y: 135 + Math.sin(a) * 60 - 6,
+        w: 12,
+        h: 12,
+        color: STEEL,
+        fringe: FRINGE,
+      };
+    });
+  const pulses = [
+    { at: 900, dot: () => [60, 40] },
+    { at: 1700, dot: () => [400, 200] },
+    {
+      at: 2500,
+      dot: (t, l) => [Math.round(l(t)[0].x) + 3, Math.round(l(t)[0].y) + 3],
+    },
+  ];
+  // Calibration on a quiet camera can end at a very low threshold.
+  const loose = {
+    layout: star,
+    pulses,
+    threshold: 14,
+    network: 40,
+    display: 80,
+  };
+  const without = run({ ...loose, motion: "balanced" });
+  assert.ok(without.falseShots >= 3, `false shots: ${without.falseShots}`);
+  // Floor from verified pulses: 60% of the weakest laser chroma
+  // ([255,40,40] reads as chroma 215 here).
+  const chromaFloor = laserStrengthFloor([215, 215, 215], 14);
+  const guarded = run({ ...loose, motion: "balanced", chromaFloor });
+  const detail = JSON.stringify({ ...guarded, hits: guarded.hits.length });
+  assert.equal(guarded.falseShots, 0, detail);
+  assert.equal(guarded.missed, 0, detail);
+  assert.ok(guarded.reasons["below calibrated laser strength"] > 0, detail);
+  assert.equal(laserStrengthFloor([215, 120, 180], 14), 72);
+  assert.equal(laserStrengthFloor([20, 20, 20], 14), 14);
+  assert.equal(laserStrengthFloor([215, 215], 14), 0);
 });
