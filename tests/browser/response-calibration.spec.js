@@ -107,6 +107,14 @@ for (const separate of [false, true])
             ctx.drawImage(source, 0, 0, 960, 540);
             ctx.restore();
           }
+          if (window.cameraNoise) {
+            // Noisy auto-exposure: blocks whose red level changes every frame.
+            for (let y = 0; y < 540; y += 27)
+              for (let x = 0; x < 960; x += 48) {
+                ctx.fillStyle = `rgba(255,0,0,${Math.random() * 0.09})`;
+                ctx.fillRect(x, y, 48, 27);
+              }
+          }
           if (window.testPulse) {
             ctx.fillStyle = "#ff1010";
             const point = window.pulsePosition || [42, 42];
@@ -148,6 +156,26 @@ for (const separate of [false, true])
       );
       await expect(phone.locator("#cornerStatus")).toContainText("aligned");
       if (!separate) {
+        // The dark background measures noisier than the chart (an unlocked
+        // camera adapting): calibration re-measures, then raises the
+        // threshold instead of stopping.
+        await expect(phone.locator("#responseStatus")).toContainText(
+          "Step 2/4: dark",
+          { timeout: 30000 },
+        );
+        await phone.evaluate(() => (window.cameraNoise = true));
+        await expect(phone.locator("#responseStatus")).toContainText(
+          "measuring again (1/2)",
+          { timeout: 15000 },
+        );
+        await expect(phone.locator("#responseStatus")).toContainText(
+          "dark: fire exactly 3",
+          { timeout: 20000 },
+        );
+        await phone.evaluate(() => (window.cameraNoise = false));
+        await expect(phone.locator("#responseReport")).toContainText(
+          "Threshold raised",
+        );
         // Too few pulses: after a pause the background retries by itself with a
         // lower threshold. No confirmation tap exists any more.
         await expect(phone.locator("#responseStatus")).toContainText(

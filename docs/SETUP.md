@@ -70,6 +70,7 @@ The app now remembers host access in the current browser tab so a refresh recrea
    - On each of the dark, gray and bright backgrounds, fire **3 separate pulses at the crosshair** after the high double beep. Each counted pulse gives a short beep.
    - **2 seconds after the third pulse it moves on by itself.** Any detection inside those 2 seconds counts as a fourth pulse.
    - A low tone means hold fire: that background restarts automatically. Too many detections raise the threshold; if only 1–2 pulses register, it retries with a lower threshold after 8 seconds without a pulse (never below the measured noise floor). After four failed retries on one background, setup stops and says why.
+   - If a background measures noisier than the chart (common when the browser cannot lock camera exposure), the phone waits and measures again, up to twice. If it is still noisier, it raises the threshold to match and continues; if a later background raises it, the earlier backgrounds are repeated at the new threshold. The report lists any raise.
    - When all three backgrounds pass, detection is armed and the projector returns to the range. The step row on the phone shows Connect → Camera → Align → Calibrate → Armed.
 
    The camera preview is locked: tapping or scrolling over it cannot change the alignment. If setup stops, fix the reported problem and tap **Retry setup**; it resumes from the first incomplete step.

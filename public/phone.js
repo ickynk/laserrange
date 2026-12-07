@@ -686,7 +686,7 @@ function tryAuto(time) {
       if (setup?.stage === "align") {
         setup.aligned = true;
         // Let exposure settle on the pattern before metering.
-        setTimeout(continueSetup, 1000);
+        setTimeout(continueSetup, 2500);
       }
       $("alignmentStatus").textContent =
         `Automatically aligned: 5/5 codes; fit ${result.rms.toFixed(1)} px, independent center check ${result.checkError.toFixed(1)} px (camera pixels). Verify numbered overlay circles match the crosshairs, then capture baseline.`;
@@ -949,6 +949,7 @@ function responseStep(index) {
     hits: 0,
     peaks: [],
     retries: 0,
+    remeasures: 0,
   });
   responseMessage(
     `Step ${index + 1}/${responseOrder.length}: ${responseRun.step}. Hold fire while the display and exposure settle.`,
@@ -1003,6 +1004,18 @@ $("responseStart").onclick = () => {
 };
 $("responseCancel").onclick = () =>
   cancelResponse("Cancelled. Alignment retained; detection remains disarmed.");
+// Measure the same background again after extra settling time (up to twice).
+function remeasureResponse(r, time, reason) {
+  if (r.remeasures >= 2) return false;
+  r.remeasures++;
+  r.phase = "settle";
+  r.until = time + 1500;
+  r.frames = [];
+  responseMessage(
+    `${reason} Letting the camera settle and measuring again (${r.remeasures}/2); hold fire.`,
+  );
+  return true;
+}
 // Wrong pulse counts retry the same background automatically: too many
 // detections raise the threshold, too few lower it (never below measured
 // noise). No phone interaction is needed.
@@ -1017,7 +1030,7 @@ function retryResponse(r, increase, reason) {
     return;
   }
   const old = r.threshold;
-  const floor = responseThreshold(r.measurements.slice(0, 1));
+  const floor = responseThreshold(r.measurements);
   r.threshold = increase
     ? Math.min(180, old + Math.max(3, Math.ceil(old * 0.15)))
     : Math.max(floor, old - Math.max(2, Math.ceil(old * 0.1)));
@@ -1116,15 +1129,48 @@ function processResponse(frame, time) {
     }
     if (time < r.until) return;
     try {
-      const measurement = measureResponse(r.frames, $("laserColor").value);
+      let measurement;
+      try {
+        measurement = measureResponse(r.frames, $("laserColor").value);
+      } catch (e) {
+        // Brightness still changing: give the camera more time first.
+        if (remeasureResponse(r, time, e.message)) return;
+        throw e;
+      }
       if (r.index === 0) {
         const meter = meterChart(r.frames, W, H, $("laserColor").value);
         if (tuneResponseExposure(r, meter, time)) return;
         r.ceiling = meter.ceiling;
       }
+      const needed = responseThreshold([measurement]);
+      if (r.index > 0 && needed > r.threshold) {
+        // Cameras without an exposure lock keep adapting to each background.
+        // Re-measure first; if the noise is real, raise the threshold rather
+        // than stop. Pulses are then verified at the raised threshold.
+        const reason = `${r.step} background noise ${measurement.noise.toFixed(1)} needs threshold ${needed}, above ${r.threshold}.`;
+        if (remeasureResponse(r, time, reason)) return;
+        if (needed >= 180)
+          throw Error(
+            `${reason} That is too noisy to separate a laser. Reduce ambient light or camera exposure.`,
+          );
+        r.thresholdNote = ` Threshold raised ${r.threshold} → ${needed} for ${r.step} background noise.`;
+        r.threshold = needed;
+        if (r.index > 1) {
+          // Earlier backgrounds passed at the lower threshold: verify them again.
+          r.measurements = r.measurements.slice(0, 1);
+          r.total = 0;
+          r.allPeaks = [];
+          responseMessage(
+            `${reason} Threshold raised to ${needed}; repeating the dark background so every check uses it. Hold fire.`,
+          );
+          responseStep(1);
+          return;
+        }
+      }
       r.measurements.push(measurement);
       $("responseReport").textContent =
         r.exposureNote +
+        (r.thresholdNote || "") +
         " " +
         r.measurements
           .map(
@@ -1143,10 +1189,6 @@ function processResponse(frame, time) {
           "Too much clipped light on this background. Lower camera exposure or projector brightness and retry.",
         );
       detector.color = $("laserColor").value;
-      if (responseThreshold([measurement]) > r.threshold)
-        throw Error(
-          "Background noise increased beyond the measured threshold. Let exposure settle and retry",
-        );
       detector.threshold = r.threshold;
       detector.reset();
       detector.previous = new Uint8ClampedArray(frame);
