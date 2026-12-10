@@ -311,48 +311,7 @@ function drawnTexture(t, kind) {
     gradient.addColorStop(0.5, t.asset === "cardboard" ? "#876f52" : "#59636a");
     gradient.addColorStop(1, "#26333d");
     c.fillStyle = gradient;
-    c.beginPath();
-    c.ellipse(256, 134, 66, 84, 0, 0, Math.PI * 2);
-    c.fill();
-    c.beginPath();
-    c.moveTo(192, 205);
-    c.lineTo(120, 264);
-    c.lineTo(92, 480);
-    c.lineTo(150, 500);
-    c.lineTo(177, 347);
-    c.lineTo(174, 706);
-    c.lineTo(239, 706);
-    c.lineTo(256, 500);
-    c.lineTo(273, 706);
-    c.lineTo(338, 706);
-    c.lineTo(335, 347);
-    c.lineTo(362, 500);
-    c.lineTo(420, 480);
-    c.lineTo(392, 264);
-    c.lineTo(320, 205);
-    c.closePath();
-    c.fill();
-    c.strokeStyle = "#899097";
-    c.lineWidth = 3;
-    c.beginPath();
-    c.moveTo(256, 225);
-    c.lineTo(256, 460);
-    c.moveTo(178, 457);
-    c.lineTo(337, 457);
-    c.stroke();
-    c.fillStyle = "#d4c6af";
-    if (kind === "shoot") {
-      c.fillRect(297, 350, 105, 19);
-      c.fillRect(333, 361, 21, 50);
-      c.fillStyle = "#273139";
-      c.fillRect(318, 374, 12, 13);
-    } else {
-      for (const px of [80, 394]) {
-        c.fillRect(px, 205, 34, 58);
-        for (let i = 0; i < 4; i++)
-          c.fillRect(px + i * 9, 178 - (i % 2) * 9, 7, 42);
-      }
-    }
+    silhouette(c, gradient, kind);
     // Distinct neutral props/labels do not rely on red or green hues.
   }
   c.fillStyle = "#eee7d6";
@@ -394,6 +353,135 @@ function drawnTexture(t, kind) {
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
   return map;
+}
+
+// Dark threat-target silhouette. SHOOT holds a handgun across the chest;
+// NO SHOOT has both hands raised and open. Props are drawn in a light neutral
+// so the roles read without relying on red or green hues.
+function silhouette(c, body, kind) {
+  const prop = "#d4c6af",
+    edge = "#1b2329";
+  c.fillStyle = body;
+  c.strokeStyle = body;
+  c.beginPath();
+  c.ellipse(256, 132, 60, 78, 0, 0, Math.PI * 2);
+  c.fill();
+  c.beginPath();
+  c.moveTo(228, 200);
+  c.lineTo(170, 222);
+  c.quadraticCurveTo(156, 236, 160, 262);
+  c.lineTo(180, 470);
+  c.lineTo(174, 706);
+  c.lineTo(239, 706);
+  c.lineTo(256, 520);
+  c.lineTo(273, 706);
+  c.lineTo(338, 706);
+  c.lineTo(332, 470);
+  c.lineTo(352, 262);
+  c.quadraticCurveTo(356, 236, 342, 222);
+  c.lineTo(284, 200);
+  c.closePath();
+  c.fill();
+  c.lineCap = "round";
+  c.lineJoin = "round";
+  // A thin light edge keeps arms readable where they cross the torso.
+  const arm = (...points) => {
+    for (const [width, style] of [
+      [44, "#6f6a63"],
+      [38, body],
+    ]) {
+      c.lineWidth = width;
+      c.strokeStyle = style;
+      c.beginPath();
+      c.moveTo(...points[0]);
+      for (const p of points.slice(1)) c.lineTo(...p);
+      c.stroke();
+    }
+  };
+  if (kind === "shoot") {
+    // Both hands meet in front of the chest on the pistol grip.
+    arm([176, 238], [150, 345], [236, 340]);
+    arm([336, 238], [362, 345], [266, 340]);
+    c.fillStyle = prop;
+    c.strokeStyle = edge;
+    c.lineWidth = 4;
+    c.lineJoin = "miter";
+    // Slide and barrel pointing to the target's right (viewer's left).
+    c.beginPath();
+    c.moveTo(150, 296);
+    c.lineTo(266, 296);
+    c.lineTo(266, 324);
+    c.lineTo(150, 324);
+    c.closePath();
+    c.fill();
+    c.stroke();
+    // Grip.
+    c.beginPath();
+    c.moveTo(232, 322);
+    c.lineTo(264, 322);
+    c.lineTo(272, 384);
+    c.lineTo(240, 388);
+    c.closePath();
+    c.fill();
+    c.stroke();
+    // Trigger guard.
+    c.beginPath();
+    c.moveTo(232, 324);
+    c.quadraticCurveTo(206, 330, 210, 352);
+    c.lineTo(234, 350);
+    c.stroke();
+    // Hand wrapped around the grip: knuckles over the front strap.
+    c.fillStyle = "#2f383f";
+    c.strokeStyle = "#6f6a63";
+    c.lineWidth = 3;
+    c.beginPath();
+    c.roundRect(226, 334, 52, 40, 12);
+    c.fill();
+    c.stroke();
+    c.beginPath();
+    for (const y of [347, 360]) {
+      c.moveTo(232, y);
+      c.lineTo(250, y);
+    }
+    c.stroke();
+    // Muzzle.
+    c.fillStyle = edge;
+    c.fillRect(152, 304, 8, 12);
+  } else {
+    // Arms raised, open palms beside the head.
+    arm([178, 236], [112, 210], [118, 104]);
+    arm([334, 236], [400, 210], [394, 104]);
+    c.fillStyle = prop;
+    c.strokeStyle = edge;
+    c.lineWidth = 3;
+    for (const [x, dir] of [
+      [118, -1],
+      [394, 1],
+    ]) {
+      c.beginPath();
+      c.ellipse(x, 86, 24, 28, 0, 0, Math.PI * 2);
+      c.fill();
+      c.stroke();
+      // Four fingers up, thumb out to the side.
+      for (let i = 0; i < 4; i++) {
+        const fx = x - 18 + i * 12;
+        c.beginPath();
+        c.roundRect(fx - 4.5, 30 + Math.abs(i - 1.5) * 6, 9, 46, 4.5);
+        c.fill();
+        c.stroke();
+      }
+      c.save();
+      c.translate(x - dir * 22, 92);
+      c.rotate(-dir * 0.9);
+      c.beginPath();
+      c.roundRect(-4.5, -32, 9, 34, 4.5);
+      c.fill();
+      c.stroke();
+      c.restore();
+    }
+  }
+  c.lineCap = "butt";
+  c.lineJoin = "miter";
 }
 
 function mannequinModel(t, kind) {

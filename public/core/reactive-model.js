@@ -4,8 +4,10 @@ export function reactiveModel(t, physics, kind = "shoot") {
   const root = new THREE.Group();
   const colors = {
     frame: 0x34434d,
-    plate: 0xdbe4e6,
-    steel: 0x9aafb5,
+    // Steel faces are a mid-dark gray: a laser dot on a light surface reads
+    // as washed out to the phone camera.
+    plate: 0x5f666b,
+    steel: 0x585f64,
     rubber: 0x526e7b,
     glass: 0x6f9493,
     can: 0x9eaeb7,
@@ -19,7 +21,11 @@ export function reactiveModel(t, physics, kind = "shoot") {
       color: colors[p.material],
       roughness:
         p.material === "glass" ? 0.18 : p.material === "rubber" ? 0.95 : 0.48,
-      metalness: ["can", "plate", "steel"].includes(p.material) ? 0.65 : 0.08,
+      metalness: ["plate", "steel"].includes(p.material)
+        ? 0.3
+        : p.material === "can"
+          ? 0.65
+          : 0.08,
     });
     const add = (geo, mat = material) => {
       const m = new THREE.Mesh(geo, mat);
@@ -38,7 +44,7 @@ export function reactiveModel(t, physics, kind = "shoot") {
       }
       const ring = add(
         new THREE.TorusGeometry(w * 0.37, Math.min(0.006, w * 0.02), 6, 32),
-        new THREE.MeshStandardMaterial({ color: 0x586b75, roughness: 0.7 }),
+        new THREE.MeshStandardMaterial({ color: 0x8d989e, roughness: 0.7 }),
       );
       ring.position.z = 0.025;
       if (t.asset === "dueling-tree") {
